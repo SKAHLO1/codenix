@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { RUNNER_IMAGE } from '@codenix/runner'
 import { daemonInfo } from './client'
 import { connectionState, repoRoot } from './connect'
 
@@ -24,6 +25,7 @@ export async function doctor(repo: string): Promise<Check[]> {
     version('docker', ['--version']),
     version('docker', ['version', '--format', '{{.Server.Version}}']),
   ])
+  const image = engine ? await version('docker', ['image', 'inspect', RUNNER_IMAGE, '--format', '{{.Id}}']) : undefined
   const tool = (name: string, found: string | undefined, neededFor: string): Check => ({
     name, state: found ? 'ok' : 'missing', detail: found ?? 'not found', neededFor,
   })
@@ -33,10 +35,16 @@ export async function doctor(repo: string): Promise<Check[]> {
     tool('Claude Code', claude, 'observing Claude Code'),
     tool('Codex CLI', codex, 'observing Codex'),
     docker && !engine
-      ? { name: 'Docker', state: 'off', detail: 'installed, but the engine is not running', neededFor: 'verification (not built yet)' }
-      : tool('Docker', docker, 'verification (not built yet)'),
+      ? { name: 'Docker', state: 'off', detail: 'installed, but the engine is not running', neededFor: 'verification and the runner image' }
+      : tool('Docker', docker, 'verification and the runner image'),
     {
-      name: 'Fireworks key', neededFor: 'recovery suggestions (not built yet)',
+      name: 'Runner image',
+      state: image ? 'ok' : engine ? 'missing' : 'off',
+      detail: image ? `${RUNNER_IMAGE} (${image.slice(0, 12)})` : engine ? `not built; run "codenix runner build"` : 'needs the Docker engine',
+      neededFor: 'verification',
+    },
+    {
+      name: 'Fireworks key', neededFor: 'live suggestions (the labeled fixture provider is used when unset)',
       ...(process.env.FIREWORKS_API_KEY ? { state: 'ok', detail: 'set, not tested' } : { state: 'missing', detail: 'FIREWORKS_API_KEY is not set' }),
     },
   ]
