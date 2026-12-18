@@ -17,6 +17,7 @@ import {
 } from '@codenix/contracts'
 import { finalizeCheckpoint, finalizeHandoff, parseHandoff, verifyCheckpoint } from '@codenix/core'
 import { startDaemon, type Daemon } from '@codenix/daemon'
+import { HANDOFF_REBIND_IDLE_MS } from '@codenix/storage'
 
 const BRIDGE = resolve('apps/cli/dist/codenix-hook.mjs')
 const CLI = resolve('apps/cli/dist/codenix.mjs')
@@ -518,5 +519,166 @@ describe('T05 handoff export and import', () => {
 
     // Import requires explicit review; without it the request is refused by the schema.
     expect((await call('POST', '/v1/handoff/import', { text, repo })).status).toBe(422)
+  })
+})
+
+describe('codenix switch: one-command handover with startup context', () => {
+  const handoffsOf = async (taskId: string) =>
+    (await call<{ handoffs: HandoffMeta[] }>('GET', `/v1/tasks/${taskId}/handoffs`)).body.handoffs
+  const claudeStart = (session: string, source = 'startup') => hook('claude', raw('SessionStart', { source }, session))
+  const codexStart = (session: string) => hook('codex', { session_id: session, cwd: repo, hook_event_name: 'SessionStart', source: 'startup' })
+  const contextOf = (stdout: string) => {
+    const parsed = JSON.parse(stdout) as { hookSpecificOutput?: { hookEventName?: string; additionalContext?: string } }
+    return parsed.hookSpecificOutput
+  }
+  async function claudeWorked(taskId: string, session = 'claude-1') {
+    await start(session)
+    for (const id of ['t1', 't2', 't3']) await fail(id, { session })
+    const r = await cli(['switch', 'claude', '--repo', repo, '--task', taskId, '--out', join(dir, `out-${session}`), '--yes'])
+    expect(r.code, r.stderr).toBe(0)
+    return r
+  }
+
+  it('switch to codex exports, binds and falls back to the visible start event', async () => {
+    const { task } = await newTask()
+    await start('claude-1')
+    await fail('t1')
+    await fail('t2')
+    await fail('t3')
+    const out = join(dir, 'switch-codex')
+    const r = await cli(['switch', 'codex', '--repo', repo, '--task', task.id, '--out', out, '--yes'])
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.stdout).toContain('No model call was made for this handoff')
+    expect(r.stdout).toContain('visible start event')
+    expect(readFileSync(join(out, 'handoff.md'), 'utf8')).toContain('# Codenix handoff brief')
+    expect(parseHandoff(readFileSync(join(out, 'handoff.json'), 'utf8')).ok).toBe(true)
+
+    const detail = (await call<TaskDetail>('GET', `/v1/tasks/${task.id}`)).body
+    expect(detail.task.mode).toBe('assisted')
+    expect(detail.sessions.find((s) => s.hostSessionId === 'claude-1')!.archived).toBe(true)
+    const list = await handoffsOf(task.id)
+    expect(list.map((h) => [h.to, h.status])).toEqual(expect.arrayContaining([['codex', 'exported'], ['codex', 'reviewed']]))
+    const status = await cli(['status'])
+    expect(status.stdout).toContain('handoff ready for codex')
+
+    // Codex has no verified startup-context contract: stdout stays empty, the brief is consumed via the visible event.
+    const started = await codexStart('codex-1')
+    expect(started.stdout).toBe('')
+    const resumed = (await events(task)).find((e) => e.note?.startsWith('Resumed from handoff checkpoint'))
+    expect(resumed).toMatchObject({ kind: 'start', agent: 'codex' })
+    const bound = (await handoffsOf(task.id)).find((h) => h.status === 'consumed')!
+    expect(bound).toMatchObject({ to: 'codex', deliveredAt: null })
+    expect(bound.boundSessionId).toBeTruthy()
+  })
+
+  it('switch without --yes on a non-interactive terminal writes files but binds nothing', async () => {
+    const { task } = await newTask()
+    await start('claude-1')
+    await fail('t1')
+    await fail('t2')
+    await fail('t3')
+    const out = join(dir, 'switch-refused')
+    const r = await cli(['switch', 'codex', '--repo', repo, '--task', task.id, '--out', out])
+    expect(r.code).toBe(1)
+    expect(r.stderr).toContain('--yes')
+    expect(readFileSync(join(out, 'handoff.md'), 'utf8')).toContain('# Codenix handoff brief')
+    expect((await handoffsOf(task.id)).filter((h) => h.status === 'reviewed')).toHaveLength(0)
+  })
+
+  it('injects the brief at Claude Code SessionStart, redelivers on compact, and stays silent otherwise', async () => {
+    const { task } = await newTask()
+    const r = await claudeWorked(task.id)
+    expect(r.stdout).toContain('injected at session start')
+
+    const first = await claudeStart('claude-2')
+    const ctx = contextOf(first.stdout)
+    expect(ctx?.hookEventName).toBe('SessionStart')
+    expect(ctx?.additionalContext).toContain('# Codenix handoff brief')
+    expect(ctx?.additionalContext).toContain('c1: Total is zero')
+    expect(ctx?.additionalContext).toContain('vitest run test/cart.test.ts')
+    expect(ctx?.additionalContext).not.toContain(home)
+    expect(ctx?.additionalContext).not.toContain('SECRET=1')
+    expect(ctx?.additionalContext).not.toContain(repo.replace(/\\/g, '\\\\'))
+    const resumed = (await events(task)).find((e) => e.note?.startsWith('Resumed from handoff checkpoint'))
+    expect(resumed).toMatchObject({ kind: 'start', agent: 'claude' })
+    const consumed = (await handoffsOf(task.id)).find((h) => h.status === 'consumed')!
+    expect(consumed.deliveredAt).toBeTruthy()
+    expect(consumed.boundSessionId).toBeTruthy()
+
+    // A later plain SessionStart of the same session gets nothing new.
+    expect((await claudeStart('claude-2')).stdout).toBe('')
+    // A compact start redelivers the same brief.
+    const compact = await claudeStart('claude-2', 'compact')
+    expect(contextOf(compact.stdout)?.additionalContext).toContain('# Codenix handoff brief')
+    // A new session does not receive an already consumed brief.
+    expect((await claudeStart('claude-3')).stdout).toBe('')
+  })
+
+  it('auto-binds when one of several active tasks has a reviewed handoff, and refuses to guess when two do', async () => {
+    const { task: first } = await newTask('First task')
+    await start('claude-1')
+    await fail('t1')
+    await fail('t2')
+    await fail('t3')
+    const switched = await cli(['switch', 'claude', '--repo', repo, '--task', first.id, '--out', join(dir, 'out-first'), '--yes'])
+    expect(switched.code, switched.stderr).toBe(0)
+    // A second active task with no handoff: the reviewed handoff names the task for the next claude session.
+    const { task: second } = await newTask('Second task')
+    const pending = async () =>
+      (await call<{ workspaces: (Workspace & { pending: { agent: string; hostSessionId: string }[] })[] }>('GET', '/v1/workspaces')).body.workspaces.flatMap((w) => w.pending)
+    const injected = await claudeStart('claude-2')
+    expect(contextOf(injected.stdout)?.additionalContext).toContain('# Codenix handoff brief')
+    const detail = (await call<TaskDetail>('GET', `/v1/tasks/${first.id}`)).body
+    expect(detail.sessions.some((s) => s.hostSessionId === 'claude-2')).toBe(true)
+    expect((await call<TaskDetail>('GET', `/v1/tasks/${second.id}`)).body.sessions).toHaveLength(0)
+    expect(await pending()).toHaveLength(0)
+
+    // Give a third active task a reviewed handoff too, and re-arm the first: now two tasks are candidates.
+    const out2 = join(dir, 'out-craft')
+    const exported = await cli(['handoff', '--to', 'claude', '--repo', repo, '--task', first.id, '--out', out2])
+    expect(exported.code, exported.stderr).toBe(0)
+    const bundle = JSON.parse(readFileSync(join(out2, 'handoff.json'), 'utf8'))
+    const { v: _v, kind: _k, brief: _b, digest: _d, ...input } = bundle
+    const third = finalizeHandoff({ ...input, task: { ...bundle.task, id: '44444444-4444-4444-8444-444444444444' } })
+    const imported = await call<{ taskId: string }>('POST', '/v1/handoff/import', { text: JSON.stringify(third), repo, reviewed: true })
+    expect(imported.status).toBe(201)
+    const rearmed = await cli(['switch', 'claude', '--repo', repo, '--task', first.id, '--out', join(dir, 'out-rearm'), '--yes'])
+    expect(rearmed.code, rearmed.stderr).toBe(0)
+
+    const ambiguous = await claudeStart('claude-3')
+    expect(ambiguous.stdout).toBe('')
+    expect((await pending()).some((p) => p.agent === 'claude' && p.hostSessionId === 'claude-3')).toBe(true)
+  })
+
+  it('binds without injecting on a mid-session attach, then rebinds to a new session after the idle threshold', async () => {
+    const { task } = await newTask()
+    await claudeWorked(task.id)
+
+    // A session that starts mid-session (tool event only) binds the brief but receives no startup context.
+    const mid = await hook('claude', raw('PostToolUse', { tool_name: 'Bash', tool_use_id: 'm1', tool_input: { command: 'ls' }, tool_response: { stdout: 'ok' } }, 'claude-mid'))
+    expect(mid.stdout).toBe('')
+    const bound = (await handoffsOf(task.id)).find((h) => h.status === 'reviewed')!
+    expect(bound.boundSessionId).toBeTruthy()
+    expect(bound.deliveredAt).toBeNull()
+
+    // While that session is live, a different session does not steal the brief.
+    expect((await claudeStart('claude-other')).stdout).toBe('')
+    // After the bound session has been idle past the threshold, a new session binds and receives the brief.
+    advance(HANDOFF_REBIND_IDLE_MS + 1000)
+    const fresh = await claudeStart('claude-fresh')
+    expect(contextOf(fresh.stdout)?.additionalContext).toContain('# Codenix handoff brief')
+    const consumed = (await handoffsOf(task.id)).find((h) => h.status === 'consumed')!
+    expect(consumed.deliveredAt).toBeTruthy()
+    expect(consumed.boundSessionId).not.toBe(bound.boundSessionId)
+  })
+
+  it('keeps the binding and delivers the brief after a daemon restart', async () => {
+    const { task } = await newTask()
+    await claudeWorked(task.id)
+    await daemon.close()
+    daemon = await startDaemon({ home, port: 0, now: () => new Date(clock) })
+    const injected = await claudeStart('claude-2')
+    expect(contextOf(injected.stdout)?.additionalContext).toContain('# Codenix handoff brief')
+    expect((await handoffsOf(task.id)).find((h) => h.status === 'consumed')!.deliveredAt).toBeTruthy()
   })
 })

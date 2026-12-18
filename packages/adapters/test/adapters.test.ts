@@ -134,3 +134,23 @@ describe('Codex CLI, from documentation', () => {
     expect(JSON.stringify(o)).not.toContain('private line')
   })
 })
+
+describe('SessionStart startup context', () => {
+  it('shapes the Claude Code startup response with the brief as additionalContext', () => {
+    expect(adapters.claude.capabilities().startupContext).toBe(true)
+    expect(adapters.claude.startupResponse?.('# Codenix handoff brief\nDo the thing')).toEqual({
+      hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: '# Codenix handoff brief\nDo the thing' },
+    })
+  })
+  it('clamps an oversized brief with a visible marker', () => {
+    const brief = 'x'.repeat(64 * 1024)
+    const out = adapters.claude.startupResponse?.(brief) as { hookSpecificOutput: { additionalContext: string } }
+    const text = out.hookSpecificOutput.additionalContext
+    expect(text.length).toBeLessThan(61_000)
+    expect(text).toContain('handoff brief truncated')
+  })
+  it('leaves Codex without a startup response until its SessionStart contract is verified', () => {
+    expect(adapters.codex.capabilities().startupContext).toBe(false)
+    expect(adapters.codex.startupResponse).toBeUndefined()
+  })
+})
