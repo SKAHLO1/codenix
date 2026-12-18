@@ -7,11 +7,15 @@ import type {
   HandoffMeta,
   HostAgent,
   Incident,
+  Intervention,
   Observation,
   PendingSession,
+  RecoveryMode,
   Session,
+  SuggestionRecord,
   Task,
   TestCounts,
+  VerificationReport,
   Workspace,
 } from '@codenix/contracts'
 import { MIGRATIONS } from './migrations'
@@ -108,7 +112,7 @@ export class Store {
 
   // Tasks
 
-  createTask(input: Omit<Task, 'id' | 'criteria' | 'criteriaRevision' | 'status' | 'createdAt' | 'lastSeq'> & { criteria: string[] }): Task {
+  createTask(input: Omit<Task, 'id' | 'criteria' | 'criteriaRevision' | 'status' | 'createdAt' | 'lastSeq' | 'policyVersion'> & { criteria: string[] }): Task {
     const id = this.newId()
     const criteria = input.criteria.map((text, i) => ({ id: `c${i + 1}`, text }))
     this.run(
@@ -134,6 +138,11 @@ export class Store {
   }
   reopenTask(id: string) {
     this.run("UPDATE tasks SET status = 'active' WHERE id = ?", id)
+  }
+  /** Changes the recovery mode and bumps the policy version so in-flight instructions go stale. */
+  setRecoveryMode(id: string, mode: RecoveryMode): number {
+    this.run('UPDATE tasks SET mode = ?, policy_version = policy_version + 1 WHERE id = ?', mode, id)
+    return Number(this.get('SELECT policy_version FROM tasks WHERE id = ?', id)!.policy_version)
   }
   deleteTask(id: string) {
     this.run('DELETE FROM tasks WHERE id = ?', id)
@@ -170,6 +179,17 @@ export class Store {
   /** Archives every current writer on a task. A handoff calls this before binding the next session. */
   archiveSessions(taskId: string): number {
     return this.run('UPDATE sessions SET archived_at = ? WHERE task_id = ? AND archived_at IS NULL', this.now(), taskId)
+  }
+
+  /** The most recent active session of one agent in a workspace. Used by the test wrapper. */
+  latestActiveSession(workspaceId: string, agent: string): { id: string; taskId: string; hostSessionId: string } | undefined {
+    const row = this.get(
+      `SELECT s.id, s.task_id, s.host_session_id FROM sessions s JOIN tasks t ON t.id = s.task_id
+       WHERE t.workspace_id = ? AND t.status = 'active' AND s.agent = ? AND s.archived_at IS NULL
+       ORDER BY s.last_seen DESC LIMIT 1`,
+      workspaceId, agent,
+    )
+    return row && { id: String(row.id), taskId: String(row.task_id), hostSessionId: String(row.host_session_id) }
   }
 
   /** Returns undefined when this delivery was already recorded. */
@@ -418,6 +438,120 @@ export class Store {
     this.run("UPDATE handoffs SET status = 'consumed', consumed_at = ?, consumed_by_session = ? WHERE id = ?", this.now(), sessionId, id)
   }
 
+  // Suggestions (F03)
+
+  insertSuggestion(s: SuggestionRecord) {
+    this.run(
+      'INSERT INTO suggestions (id, task_id, incident_id, source, input_digest, payload, status, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      s.id, s.taskId, s.incidentId, s.source, s.inputDigest, JSON.stringify(s.payload), s.status, s.note, s.createdAt,
+    )
+  }
+  suggestion(id: string): SuggestionRecord | undefined {
+    const row = this.get('SELECT * FROM suggestions WHERE id = ?', id)
+    return row && toSuggestion(row)
+  }
+  suggestions(incidentId: string): SuggestionRecord[] {
+    return this.all('SELECT * FROM suggestions WHERE incident_id = ? ORDER BY created_at DESC, rowid DESC', incidentId).map(toSuggestion)
+  }
+  cachedSuggestion(incidentId: string, digest: string): SuggestionRecord | undefined {
+    const row = this.get("SELECT * FROM suggestions WHERE incident_id = ? AND input_digest = ? AND status = 'ready' ORDER BY created_at DESC LIMIT 1", incidentId, digest)
+    return row && toSuggestion(row)
+  }
+  setSuggestionStatus(id: string, status: SuggestionRecord['status']) {
+    this.run('UPDATE suggestions SET status = ? WHERE id = ?', status, id)
+  }
+  recordModelCall(taskId: string) {
+    this.run('INSERT INTO model_calls (task_id, at) VALUES (?, ?)', taskId, this.now())
+  }
+  countModelCalls(taskId: string): number {
+    return Number(this.get('SELECT COUNT(*) AS n FROM model_calls WHERE task_id = ?', taskId)!.n)
+  }
+
+  // Interventions (F08)
+
+  insertIntervention(i: Intervention) {
+    this.run(
+      `INSERT INTO interventions (id, task_id, incident_id, session_id, suggestion_id, state, policy_version, idempotency_key,
+         created_at, updated_at, expires_at, delivered_at, verification_id, note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      i.id, i.taskId, i.incidentId, i.sessionId, i.suggestionId, i.state, i.policyVersion, i.idempotencyKey,
+      i.createdAt, i.updatedAt, i.expiresAt, i.deliveredAt, i.verificationId, i.note,
+    )
+  }
+  updateIntervention(i: Intervention) {
+    this.run(
+      'UPDATE interventions SET state = ?, suggestion_id = ?, updated_at = ?, expires_at = ?, delivered_at = ?, verification_id = ?, note = ? WHERE id = ?',
+      i.state, i.suggestionId, i.updatedAt, i.expiresAt, i.deliveredAt, i.verificationId, i.note, i.id,
+    )
+  }
+  intervention(id: string): Intervention | undefined {
+    const row = this.get('SELECT * FROM interventions WHERE id = ?', id)
+    return row && toIntervention(row)
+  }
+  interventions(taskId: string): Intervention[] {
+    return this.all('SELECT * FROM interventions WHERE task_id = ? ORDER BY created_at DESC, rowid DESC', taskId).map(toIntervention)
+  }
+  /** The single intervention allowed to be active in a workspace at a time. */
+  activeIntervention(taskId: string): Intervention | undefined {
+    const row = this.get(
+      `SELECT * FROM interventions WHERE task_id = ? AND state IN ('checkpointed', 'suggesting', 'ready', 'issued', 'observing', 'verifying')
+       ORDER BY created_at DESC LIMIT 1`,
+      taskId,
+    )
+    return row && toIntervention(row)
+  }
+  /** Budget counter: every intervention that was ever delivered (or is queued to be). */
+  countIssuedInterventions(taskId: string): number {
+    return Number(
+      this.get("SELECT COUNT(*) AS n FROM interventions WHERE task_id = ? AND state NOT IN ('cancelled', 'expired')", taskId)!.n,
+    )
+  }
+  countIncidentInterventions(incidentId: string): number {
+    return Number(
+      this.get("SELECT COUNT(*) AS n FROM interventions WHERE incident_id = ? AND state NOT IN ('cancelled', 'expired')", incidentId)!.n,
+    )
+  }
+  /** Atomically moves an intervention from one state to another. Returns false when someone else already did. */
+  transitionIntervention(id: string, from: Intervention['state'], to: Intervention['state'], extra: Partial<Pick<Intervention, 'deliveredAt' | 'expiresAt' | 'note'>> = {}): boolean {
+    const current = this.intervention(id)
+    if (!current || current.state !== from) return false
+    const changes = this.run(
+      'UPDATE interventions SET state = ?, updated_at = ?, delivered_at = COALESCE(?, delivered_at), expires_at = COALESCE(?, expires_at), note = COALESCE(?, note) WHERE id = ? AND state = ?',
+      to, this.now(), extra.deliveredAt ?? null, extra.expiresAt ?? null, extra.note ?? null, id, from,
+    )
+    return changes === 1
+  }
+  /** READY interventions waiting for the next eligible Stop event of a session. */
+  readyInterventionForSession(sessionId: string): Intervention | undefined {
+    const row = this.get("SELECT * FROM interventions WHERE session_id = ? AND state = 'ready' ORDER BY created_at DESC LIMIT 1", sessionId)
+    return row && toIntervention(row)
+  }
+
+  // Verifications (F06/F07)
+
+  insertVerification(r: VerificationReport) {
+    this.run(
+      `INSERT INTO verifications (id, task_id, objective, state, verdict, vectors, cases, suite, snapshots, test_source, limitations, next_action, error, created_at, finished_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      r.id, r.taskId, r.objective, r.state, r.verdict, JSON.stringify(r.vectors), JSON.stringify(r.criteria), JSON.stringify(r.suite),
+      JSON.stringify(r.snapshots), r.testSource, JSON.stringify(r.limitations), r.nextAction, r.error, r.createdAt, r.finishedAt,
+    )
+  }
+  updateVerification(r: VerificationReport) {
+    this.run(
+      'UPDATE verifications SET state = ?, verdict = ?, cases = ?, suite = ?, snapshots = ?, limitations = ?, next_action = ?, error = ?, finished_at = ? WHERE id = ?',
+      r.state, r.verdict, JSON.stringify(r.criteria), JSON.stringify(r.suite), JSON.stringify(r.snapshots), JSON.stringify(r.limitations),
+      r.nextAction, r.error, r.finishedAt, r.id,
+    )
+  }
+  verification(id: string): VerificationReport | undefined {
+    const row = this.get('SELECT * FROM verifications WHERE id = ?', id)
+    return row && toVerification(row)
+  }
+  verifications(taskId: string): VerificationReport[] {
+    return this.all('SELECT * FROM verifications WHERE task_id = ? ORDER BY created_at DESC, rowid DESC', taskId).map(toVerification)
+  }
+
   // Browser sessions and retention
 
   addBrowserSession(tokenHash: string, expiresAt: string) {
@@ -494,7 +628,8 @@ const toTask = (r: Row): Task => ({
   baseSha: String(r.base_sha),
   branch: r.branch === null ? null : String(r.branch),
   scope: JSON.parse(String(r.scope)) as string[],
-  mode: 'assisted',
+  mode: r.mode === 'automatic' ? 'automatic' : 'assisted',
+  policyVersion: Number(r.policy_version ?? 0),
   replay: r.replay === 1,
   status: r.status as Task['status'],
   createdAt: String(r.created_at),
@@ -508,4 +643,50 @@ const toPending = (r: Row): PendingSession => ({
   firstSeen: String(r.first_seen),
   lastSeen: String(r.last_seen),
   skipped: Number(r.skipped),
+})
+const toSuggestion = (r: Row): SuggestionRecord => ({
+  id: String(r.id),
+  taskId: String(r.task_id),
+  incidentId: String(r.incident_id),
+  source: r.source as SuggestionRecord['source'],
+  inputDigest: String(r.input_digest),
+  payload: JSON.parse(String(r.payload)) as SuggestionRecord['payload'],
+  status: r.status as SuggestionRecord['status'],
+  note: r.note === null || r.note === undefined ? null : String(r.note),
+  createdAt: String(r.created_at),
+})
+const toIntervention = (r: Row): Intervention => ({
+  id: String(r.id),
+  taskId: String(r.task_id),
+  incidentId: String(r.incident_id),
+  sessionId: String(r.session_id),
+  suggestionId: r.suggestion_id === null || r.suggestion_id === undefined ? null : String(r.suggestion_id),
+  state: r.state as Intervention['state'],
+  policyVersion: Number(r.policy_version),
+  idempotencyKey: String(r.idempotency_key),
+  createdAt: String(r.created_at),
+  updatedAt: String(r.updated_at),
+  expiresAt: r.expires_at === null || r.expires_at === undefined ? null : String(r.expires_at),
+  deliveredAt: r.delivered_at === null || r.delivered_at === undefined ? null : String(r.delivered_at),
+  verificationId: r.verification_id === null || r.verification_id === undefined ? null : String(r.verification_id),
+  note: r.note === null || r.note === undefined ? null : String(r.note),
+})
+const toVerification = (r: Row): VerificationReport => ({
+  id: String(r.id),
+  taskId: String(r.task_id),
+  state: r.state as VerificationReport['state'],
+  verdict: r.verdict === null || r.verdict === undefined ? null : (r.verdict as VerificationReport['verdict']),
+  objective: String(r.objective),
+  criteria: JSON.parse(String(r.cases)) as VerificationReport['criteria'],
+  suite: JSON.parse(String(r.suite)) as VerificationReport['suite'],
+  snapshots: JSON.parse(String(r.snapshots)) as VerificationReport['snapshots'],
+  vectors: JSON.parse(String(r.vectors)) as VerificationReport['vectors'],
+  testSource: String(r.test_source),
+  limitations: JSON.parse(String(r.limitations)) as string[],
+  nextAction: String(r.next_action),
+  stale: false,
+  staleReason: null,
+  error: r.error === null || r.error === undefined ? null : String(r.error),
+  createdAt: String(r.created_at),
+  finishedAt: r.finished_at === null || r.finished_at === undefined ? null : String(r.finished_at),
 })

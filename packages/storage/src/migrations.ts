@@ -84,4 +84,40 @@ export const MIGRATIONS = [
   ) STRICT;
   CREATE INDEX handoffs_by_task ON handoffs(task_id, created_at);
   `,
+  // M3/M4: suggestions (F03), verification reports (F06/F07) and recovery interventions (F08).
+  `
+  ALTER TABLE tasks ADD COLUMN policy_version INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE suggestions (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+    source TEXT NOT NULL, input_digest TEXT NOT NULL,
+    payload TEXT NOT NULL, status TEXT NOT NULL, note TEXT, created_at TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX suggestions_by_incident ON suggestions(incident_id, created_at);
+  CREATE TABLE interventions (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    suggestion_id TEXT,
+    state TEXT NOT NULL, policy_version INTEGER NOT NULL,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    expires_at TEXT, delivered_at TEXT, verification_id TEXT, note TEXT
+  ) STRICT;
+  CREATE INDEX interventions_by_task ON interventions(task_id, created_at);
+  CREATE TABLE verifications (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    objective TEXT NOT NULL,
+    state TEXT NOT NULL, verdict TEXT,
+    vectors TEXT NOT NULL, cases TEXT NOT NULL,
+    suite TEXT NOT NULL, snapshots TEXT NOT NULL,
+    test_source TEXT NOT NULL, limitations TEXT NOT NULL, next_action TEXT NOT NULL,
+    error TEXT, created_at TEXT NOT NULL, finished_at TEXT
+  ) STRICT;
+  CREATE INDEX verifications_by_task ON verifications(task_id, created_at);
+  CREATE TABLE model_calls (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, at TEXT NOT NULL) STRICT;
+  `,
 ]
