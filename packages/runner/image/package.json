@@ -1,0 +1,8 @@
+{
+  "name": "codenix-runner-image",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "vitest": "5.1.2"
+  }
+}
