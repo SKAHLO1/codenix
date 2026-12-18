@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+.codenix/
+*.log
+.env*
+.claude/settings.local.json
+.codex/hooks.json
