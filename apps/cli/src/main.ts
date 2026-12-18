@@ -4,12 +4,14 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { adapters } from '@codenix/adapters'
 import {
   HANDOFF_MAX_BYTES,
   HostAgent,
   type CheckpointView,
   type HandoffExport,
   type HandoffImport,
+  type HandoffMeta,
   type HandoffValidation,
   type PendingSession,
   type RecoveryStatus,
@@ -44,6 +46,8 @@ const HELP = `Codenix watches a coding agent and shows where it gets stuck.
                                      Export a handoff brief and JSON
   codenix handoff --from <file|dir> [--yes]    Review and import a handoff
   codenix resume --from <file|dir> [--yes]     Same as "handoff --from"
+  codenix switch <claude|codex> [--task id] [--out ./handoff] [--yes]
+                                     Hand the task to the other agent: export, bind and deliver the brief at its next session start
   codenix verify [--task id] [--json]          Run the same new test on baseline and candidate
   codenix runner [build|status]      Build or check the isolated Docker test runner image
   codenix recovery [on|off|status] [--include path] [--yes]
@@ -133,6 +137,10 @@ async function main(argv: string[]): Promise<void> {
       const { workspaces } = await api<{ workspaces: (Workspace & { pending: PendingSession[] })[] }>('GET', '/v1/workspaces')
       const active = await Promise.all(tasks.filter((t) => t.status === 'active' && !t.replay).map((t) => api<TaskDetail>('GET', `/v1/tasks/${t.id}`)))
       const waiting = workspaces.flatMap((w) => w.pending)
+      const handoffs = await Promise.all(active.map(async ({ task }) => {
+        const { handoffs: list } = await api<{ handoffs: HandoffMeta[] }>('GET', `/v1/tasks/${encodeURIComponent(task.id)}/handoffs`)
+        return list.filter((h) => h.status === 'reviewed' && !h.consumedAt).map((h) => `  handoff ready for ${h.to} (checkpoint #${h.checkpointSeq})`)
+      }))
       const lines = active.flatMap(({ task, workspace, sessions }) => [
         `${task.objective}`,
         `  task ${task.id} in ${workspace.name}`,
@@ -140,6 +148,7 @@ async function main(argv: string[]): Promise<void> {
           ? sessions.map((s) => `  ${s.agent}  ${s.stats.toolCalls} tool calls, ${s.stats.failed} failed, last seen ${new Date(s.lastSeen).toLocaleTimeString()}`)
           : ['  No agent has connected yet.']),
       ])
+      lines.push(...handoffs.flat())
       if (waiting.length) lines.push('Waiting for a task:', ...waiting.map((p) => `  ${p.agent} session ${p.id} (${p.skipped} events not recorded)`))
       return print({ active, waiting }, lines.join('\n') || 'No active task. Create one with "codenix start".')
     }
@@ -185,6 +194,33 @@ async function main(argv: string[]): Promise<void> {
     case 'resume': {
       if (!flags.from) throw new CliError('Use --from <file or folder> to import a handoff.')
       return importHandoff(flags.from, { repo, yes: flags.yes, json: flags.json, print })
+    }
+    case 'switch': {
+      const agent = HostAgent.safeParse(args[0])
+      if (!agent.success) throw new CliError('Choose the agent to switch to: "codenix switch claude" or "codenix switch codex".')
+      const id = flags.task ?? (await onlyActive(await register()))
+      const exported = await api<HandoffExport>('POST', `/v1/tasks/${encodeURIComponent(id)}/handoff`, { to: agent.data })
+      const out = resolve(flags.out ?? './handoff')
+      mkdirSync(out, { recursive: true })
+      writeAtomic(join(out, 'handoff.json'), JSON.stringify(exported.bundle, null, 2) + '\n')
+      writeAtomic(join(out, 'handoff.md'), exported.markdown)
+      const label = adapters[agent.data].label
+      if (!flags.yes) {
+        if (!process.stdin.isTTY || flags.json) throw new CliError(`Handoff files are in ${out}. Add --yes to bind them to the next ${label} session.`)
+        if (!(await confirm(`Bind this handoff to the next ${label} session in this repository?`))) throw new CliError(`Cancelled. Files are in ${out}; the handoff was not bound.`)
+      }
+      const result = await api<HandoffImport>('POST', '/v1/handoff/import', { text: JSON.stringify(exported.bundle), repo, reviewed: true })
+      const injected = adapters[agent.data].capabilities().startupContext
+      const lines = [
+        `Handoff written to ${out} (checkpoint #${exported.bundle.checkpoint.seq}, digest ${exported.bundle.digest.slice(0, 12)}).`,
+        `Bound to the next ${label} session on task ${result.taskId} in ${result.mode} mode.`,
+        ...(result.drift ? ['Files differ from the checkpoint: review them before continuing.'] : []),
+        injected
+          ? `Start ${label} in this repository. The brief is injected at session start and also shown on the Handoff page.`
+          : `Start ${label} in this repository. The brief appears as a visible start event and on the Handoff page.`,
+        'No model call was made for this handoff.',
+      ]
+      return print({ ...result, out, checkpointSeq: exported.bundle.checkpoint.seq, injected }, lines.join('\n'))
     }
     case 'verify': {
       const id = flags.task ?? (await onlyActive(await register()))
