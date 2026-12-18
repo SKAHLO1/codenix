@@ -9,6 +9,7 @@ import {
   BindSession,
   CreateCheckpoint,
   CreateTask,
+  CreateVerification,
   CreateWorkspace,
   HandoffImportRequest,
   HandoffTarget,
@@ -16,9 +17,13 @@ import {
   HookEnvelope,
   HostAgent,
   IncidentAction,
+  SetRecovery,
+  WrapResult,
   type ApiError,
   type TaskDetail,
+  type VerificationReport,
 } from '@codenix/contracts'
+import { MAX_MODEL_CALLS_PER_TASK, FixtureProvider, FireworksProvider, type CaseProvider, type SuggestionProvider } from '@codenix/nexus'
 import { homePaths, Store, type DaemonInfo } from '@codenix/storage'
 import { csrfFor, hashToken, Pairing, same, secureHome } from './auth'
 import { Checkpoints } from './checkpoints'
@@ -27,8 +32,11 @@ import { HttpError, notFound } from './errors'
 import { inspectRepo, listFiles, resolveBase } from './git'
 import { HandoffService } from './handoff'
 import { Ingest } from './ingest'
+import { Recovery } from './recovery'
 import { Replays } from './replay'
 import { Streams } from './sse'
+import { Suggestions } from './suggest'
+import { Verifications } from './verify'
 
 export const VERSION = '0.1.0'
 const RETENTION_DAYS = 7
@@ -58,15 +66,78 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   checkpoints.recover()
   const detector = new Detector(store, now, randomUUID)
   const handoff = new HandoffService(store, now, randomUUID, checkpoints)
-  const ingest = new Ingest(
+
+  // F03: the Fireworks client only when a server-only key is configured; otherwise a labeled fixture.
+  const apiKey = process.env.FIREWORKS_API_KEY?.trim()
+  const active = { taskId: '' }
+  const base = apiKey
+    ? new FireworksProvider({
+        apiKey,
+        onAttempt: () => {
+          if (active.taskId) store.recordModelCall(active.taskId)
+        },
+        remainingCalls: () => MAX_MODEL_CALLS_PER_TASK - (active.taskId ? store.countModelCalls(active.taskId) : 0),
+      })
+    : new FixtureProvider()
+  const provider: SuggestionProvider & CaseProvider = {
+    source: base.source,
+    label: base.label,
+    live: base.live,
+    suggest: (facts: Parameters<SuggestionProvider['suggest']>[0], signal?: AbortSignal) => {
+      active.taskId = store.incident(facts.incident.id)?.taskId ?? ''
+      return base.suggest(facts, signal)
+    },
+    generateCase: (criterion: Parameters<CaseProvider['generateCase']>[0], api: Parameters<CaseProvider['generateCase']>[1], signal?: AbortSignal) =>
+      base.generateCase(criterion, api, signal),
+  }
+  const suggestions = new Suggestions(store, now, randomUUID, provider)
+  // Set after Recovery exists; verification results reach the controller through this holder.
+  const recoveryHolder: { onVerification?: (report: VerificationReport, interventionId?: string) => void } = {}
+  const verifications = new Verifications(
     store,
-    options.home,
+    now,
+    randomUUID,
+    provider,
     (id) => streams.notify(id),
-    detector,
+    (report, interventionId) => recoveryHolder.onVerification?.(report, interventionId),
     (taskId) => {
-      checkpoints.create(taskId, 'incident')
+      active.taskId = taskId
     },
   )
+  const recovery = new Recovery(
+    store,
+    now,
+    randomUUID,
+    suggestions,
+    { start: (taskId, input) => verifications.start(taskId, input) },
+    (id) => streams.notify(id),
+    { name: provider.source, label: provider.label, live: provider.live },
+    (taskId) => {
+      checkpoints.create(taskId, 'pre-intervention')
+    },
+  )
+  const ingest = new Ingest(store, options.home, (id) => streams.notify(id), detector, {
+    onIncidentOpened: (taskId) => {
+      checkpoints.create(taskId, 'incident')
+    },
+    onIncident: (incidentId) => recovery.onIncident(incidentId),
+    onStop: (task, sessionId, event) => recovery.onStop(task, sessionId, event),
+    onEvent: (taskId, sessionId, event) => recovery.onEvent(taskId, sessionId, event),
+  })
+  // Restart safety: expire stale deliveries and restore counters from storage; never resend.
+  recovery.recoverAll()
+  recoveryHolder.onVerification = (report, interventionId) => {
+    recovery.onVerification(report, interventionId)
+    // F04: a checkpoint is taken when a verification finishes, whatever its verdict.
+    const task = store.task(report.taskId)
+    if (task && !task.replay && report.state !== 'running') {
+      try {
+        checkpoints.create(task.id, 'verification')
+      } catch (error) {
+        console.error('Checkpoint after verification failed:', error)
+      }
+    }
+  }
   const replays = new Replays(store, (id) => streams.notify(id))
   const pairing = new Pairing(store)
   const prune = () => store.prune(new Date(now().getTime() - RETENTION_DAYS * 86_400_000).toISOString())
@@ -75,7 +146,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
 
   const app = Fastify({ bodyLimit: 1024 * 1024, genReqId: () => randomUUID(), forceCloseConnections: true })
   secure(app, tokens, store)
-  routes(app, { store, streams, ingest, replays, pairing, checkpoints, handoff })
+  routes(app, { store, streams, ingest, replays, pairing, checkpoints, handoff, suggestions, verifications, recovery })
   if (options.webRoot && existsSync(options.webRoot)) await app.register(fastifyStatic, { root: options.webRoot })
 
   try {
@@ -191,9 +262,12 @@ type Services = {
   pairing: Pairing
   checkpoints: Checkpoints
   handoff: HandoffService
+  suggestions: Suggestions
+  verifications: Verifications
+  recovery: Recovery
 }
 
-function routes(app: FastifyInstance, { store, streams, ingest, replays, pairing, checkpoints, handoff }: Services) {
+function routes(app: FastifyInstance, { store, streams, ingest, replays, pairing, checkpoints, handoff, suggestions, verifications, recovery }: Services) {
   const IdParam = z.object({ id: z.uuid() })
   const taskOf = (request: FastifyRequest) => {
     const task = store.task(IdParam.parse(request.params).id)
@@ -308,15 +382,41 @@ function routes(app: FastifyInstance, { store, streams, ingest, replays, pairing
     if (!incident) throw notFound('That incident')
     return { incident, evidence: store.eventsByIds(incident.evidenceIds) }
   })
-  app.post('/v1/incidents/:id/actions', (request) => {
+  app.post('/v1/incidents/:id/actions', async (request, reply) => {
     const incident = store.incident(IdParam.parse(request.params).id)
     if (!incident) throw notFound('That incident')
     const { action } = IncidentAction.parse(request.body)
-    if (action === 'dismiss') store.dismissIncident(incident.id)
-    else if (action === 'mute') store.muteSignature(incident.sessionId, incident.signature)
-    else throw new HttpError(503, 'not_built', 'Suggestions and sending an instruction are not built yet.')
-    streams.notify(incident.taskId)
-    return store.incident(incident.id)
+    if (action === 'dismiss') {
+      store.dismissIncident(incident.id)
+      streams.notify(incident.taskId)
+      return store.incident(incident.id)
+    }
+    if (action === 'mute') {
+      store.muteSignature(incident.sessionId, incident.signature)
+      streams.notify(incident.taskId)
+      return store.incident(incident.id)
+    }
+    if (action === 'suggest') {
+      // F03: one validated suggestion, cached per approved input digest and prompt version.
+      const suggestion = await suggestions.request(incident)
+      streams.notify(incident.taskId)
+      return reply.status(201).send(suggestion)
+    }
+    if (action === 'send') {
+      // F08: queue the validated instruction for the next eligible Stop event.
+      const intervention = await recovery.send(incident.id)
+      streams.notify(incident.taskId)
+      return reply.status(201).send(intervention)
+    }
+    if (action === 'cancel') {
+      return recovery.cancel(incident.taskId)
+    }
+    throw new HttpError(503, 'not_built', 'That incident action is not available.')
+  })
+  app.get('/v1/incidents/:id/suggestions', (request) => {
+    const incident = store.incident(IdParam.parse(request.params).id)
+    if (!incident) throw notFound('That incident')
+    return { suggestions: store.suggestions(incident.id) }
   })
 
   // Checkpoints (F04)
@@ -368,6 +468,44 @@ function routes(app: FastifyInstance, { store, streams, ingest, replays, pairing
     const result = await handoff.import(text, repo)
     streams.notify(result.taskId)
     return reply.status(201).send(result)
+  })
+
+  // Verification (F06/F07)
+  app.post('/v1/tasks/:id/verifications', async (request, reply) => {
+    const task = taskOf(request)
+    const input = CreateVerification.parse(request.body ?? {})
+    const report = await verifications.start(task.id, input)
+    streams.notify(task.id)
+    return reply.status(202).send(report)
+  })
+  app.get('/v1/tasks/:id/verifications', (request) => {
+    const task = taskOf(request)
+    return { verifications: verifications.list(task.id) }
+  })
+  app.get('/v1/verifications/:id', (request) => verifications.view(IdParam.parse(request.params).id))
+  app.get('/v1/verifications/:id/export', (request, reply) => {
+    const { id } = IdParam.parse(request.params)
+    const { format } = z.object({ format: z.enum(['md', 'json']).default('md') }).parse(request.query)
+    const text = format === 'md' ? verifications.markdown(id) : JSON.stringify(verifications.view(id), null, 2)
+    return reply
+      .header('content-type', format === 'md' ? 'text/markdown; charset=utf-8' : 'application/json; charset=utf-8')
+      .header('content-disposition', `attachment; filename="verification-${id.slice(0, 8)}.${format}"`)
+      .send(text)
+  })
+
+  // Recovery (F08)
+  app.get('/v1/tasks/:id/recovery', (request) => recovery.status(taskOf(request).id))
+  app.post('/v1/tasks/:id/recovery', (request) => {
+    const task = taskOf(request)
+    const { mode, confirmedScope } = SetRecovery.parse(request.body)
+    return recovery.setMode(task.id, mode, confirmedScope)
+  })
+  app.post('/v1/tasks/:id/recovery/cancel', (request) => recovery.cancel(taskOf(request).id))
+
+  // Approved test wrapper: real exit status for agents whose shell results carry none (F09)
+  app.post('/v1/wrap', (request) => {
+    const input = WrapResult.parse(request.body)
+    return ingest.wrap(input.agent, input.cwd, input.command, input.exitCode, input.output)
   })
 
   // Agents and sample data

@@ -34,6 +34,20 @@ export function manifestDigest(files: PathHash[]): string {
 
 export type Relevant = { digest: string; paths: string[]; confidence: 'high' | 'low' }
 
+/** Named exports of a workspace module, read locally. Used to constrain generated test vectors. */
+export function exportNames(root: string, module: string): string[] {
+  try {
+    const text = readFileSync(join(root, module), 'utf8')
+    const names = [
+      ...text.matchAll(/export\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g),
+      ...text.matchAll(/export\s+const\s+([A-Za-z_$][\w$]*)/g),
+    ].map((m) => m[1]!)
+    return [...new Set(names)].slice(0, 100)
+  } catch {
+    return []
+  }
+}
+
 /**
  * The file digest that decides whether two failures saw the same workspace state.
  * 1. Paths the action itself named (edits, writes, reads).

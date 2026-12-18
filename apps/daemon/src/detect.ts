@@ -14,7 +14,7 @@ export class Detector {
     private readonly newId: () => string,
   ) {}
 
-  process(task: Task, workspace: Workspace, event: EventV1): { incidentOpened: boolean } {
+  process(task: Task, workspace: Workspace, event: EventV1): { incidentOpened: boolean; incidentId?: string } {
     // The sample replay is made up; it must never produce a real incident.
     if (workspace.repoId === 'replay' || task.replay) return { incidentOpened: false }
 
@@ -33,6 +33,7 @@ export class Detector {
     )
 
     let incidentOpened = false
+    let incidentId: string | undefined
     for (const effect of effects) {
       if (effect.type === 'resolve') {
         this.store.resolveIncidents(effect.sessionId, effect.operation)
@@ -76,9 +77,10 @@ export class Detector {
           createdAt: effect.incident.firstAt,
         })
         incidentOpened = true
+        incidentId = effect.incident.id
       }
     }
-    return { incidentOpened }
+    return { incidentOpened, incidentId }
   }
 
   private load(taskId: string): DetectorState {

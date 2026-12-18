@@ -45,6 +45,18 @@ export function hasCommit(root: string, sha: string): boolean {
   }
 }
 
+/**
+ * Extracts the committed tree of a revision into a fresh directory, from local Git objects
+ * only. The developer's checkout is never touched or reset.
+ */
+export async function archiveTree(root: string, sha: string, outDir: string, tarFile: string) {
+  await run('git', ['-c', 'core.fsmonitor=false', 'archive', '--format=tar', `--output=${tarFile}`, sha], { cwd: root, windowsHide: true, timeout: 30_000, maxBuffer: 1024 * 1024 })
+  // bsdtar on Windows (not a GNU tar that may sit earlier in PATH and read "C:" as a remote host).
+  // It unpacks without executing anything from the archive.
+  const tar = process.platform === 'win32' ? `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\tar.exe` : 'tar'
+  await run(tar, ['-xf', tarFile, '-C', outDir], { windowsHide: true, timeout: 60_000, maxBuffer: 1024 * 1024 })
+}
+
 async function git(cwd: string, ...args: string[]): Promise<string> {
   // A repository's own config must not be able to start programs from here.
   const { stdout } = await run('git', ['-c', 'core.fsmonitor=false', ...args], {

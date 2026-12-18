@@ -11,6 +11,8 @@
     "@codenix/storage": "workspace:*",
     "@fastify/static": "11.0.0",
     "fastify": "5.12.10",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "@codenix/nexus": "workspace:*",
+    "@codenix/runner": "workspace:*"
   }
 }

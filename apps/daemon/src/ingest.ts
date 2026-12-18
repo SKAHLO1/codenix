@@ -1,16 +1,32 @@
+import { randomUUID } from 'node:crypto'
 import { readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, basename } from 'node:path'
 import { HostAgent, type EventV1, type HookEnvelope, type Task, type Workspace } from '@codenix/contracts'
-import { OUTSIDE, toRelative } from '@codenix/core'
+import { OUTSIDE, excerpt, parseTestCounts, redact, stripAnsi, toRelative, touchesSensitiveFile } from '@codenix/core'
 import { homePaths, type GapFile, type Store } from '@codenix/storage'
 import { HttpError } from './errors'
 
 export type IngestResult =
-  | { accepted: true; seq: number | null; duplicate: boolean }
+  | { accepted: true; seq: number | null; duplicate: boolean; response?: Record<string, unknown> }
   | { accepted: false; reason: 'no_workspace' | 'needs_task' }
 
 /** The detector is injected so ingest stays the only place events are written. */
-export type EventProcessor = { process(task: Task, workspace: Workspace, event: EventV1): { incidentOpened: boolean } }
+export type EventProcessor = { process(task: Task, workspace: Workspace, event: EventV1): { incidentOpened: boolean; incidentId?: string } }
+
+/** Host-specific hook output (a Stop continuation) for the bridge to print. */
+export type StopHook = (task: Task, sessionId: string, event: EventV1) => { response?: Record<string, unknown> } | undefined
+
+export type IngestHooks = {
+  /** Takes the incident checkpoint, synchronously after the event commits. */
+  onIncidentOpened?: (taskId: string) => void
+  /** Recovery controller: prepares a suggestion when a new incident opens. */
+  onIncident?: (incidentId: string) => Promise<void> | void
+  /** Runs inside the ingest transaction. May return a host-specific response for the bridge. */
+  onStop?: StopHook
+  /** Runs inside the ingest transaction for every other event. */
+  onEvent?: (taskId: string, sessionId: string, event: EventV1) => void
+}
 
 const real = (path: string) => {
   try {
@@ -26,7 +42,7 @@ export class Ingest {
     private readonly home: string,
     private readonly changed: (taskId: string) => void,
     private readonly detector?: EventProcessor,
-    private readonly onIncidentOpened?: (taskId: string) => void,
+    private readonly hooks?: IngestHooks,
   ) {}
 
   hook(agent: HostAgent, envelope: HookEnvelope): IngestResult {
@@ -39,7 +55,7 @@ export class Ingest {
     const workspace = this.locate(cwd)
     if (!workspace) return { accepted: false, reason: 'no_workspace' }
 
-    const result = this.store.tx((): (IngestResult & { taskId?: string; incidentOpened?: boolean }) => {
+    const result = this.store.tx((): (IngestResult & { taskId?: string; incidentOpened?: boolean; incidentId?: string }) => {
       let session = this.store.activeSession(workspace.id, agent, envelope.hostSessionId)
       if (!session) {
         const tasks = this.store.activeTasks(workspace.id)
@@ -61,26 +77,77 @@ export class Ingest {
         observation: { ...envelope.observation, paths: [...new Set(paths)] },
       })
       let incidentOpened = false
-      if (event && this.detector) {
-        // Same transaction as the event: a crash can never leave an event without its incident.
+      let incidentId: string | undefined
+      let response: Record<string, unknown> | undefined
+      if (event) {
         const task = this.store.task(session.taskId)!
-        incidentOpened = this.detector.process(task, workspace, event).incidentOpened
+        if (this.detector) {
+          // Same transaction as the event: a crash can never leave an event without its incident.
+          const detected = this.detector.process(task, workspace, event)
+          incidentOpened = detected.incidentOpened
+          incidentId = detected.incidentId
+        }
+        // Recovery delivery is claimed in the same transaction as the Stop event itself.
+        if (event.kind === 'stop') response = this.hooks?.onStop?.(task, session.id, event)?.response
+        else this.hooks?.onEvent?.(task.id, session.id, event)
       }
-      return { accepted: true, seq: event?.seq ?? null, duplicate: !event, taskId: session.taskId, incidentOpened }
+      return { accepted: true, seq: event?.seq ?? null, duplicate: !event, taskId: session.taskId, incidentOpened, incidentId, response }
     })
-    const { taskId, incidentOpened, ...reply } = result
+    const { taskId, incidentOpened, incidentId, ...reply } = result
     if (taskId && !(reply.accepted && reply.duplicate)) {
       if (incidentOpened) {
         // The incident is already committed. A checkpoint failure must not turn this hook into an error.
         try {
-          this.onIncidentOpened?.(taskId)
+          this.hooks?.onIncidentOpened?.(taskId)
         } catch (error) {
           console.error('Checkpoint after incident failed:', error)
+        }
+        if (incidentId) {
+          Promise.resolve(this.hooks?.onIncident?.(incidentId)).catch((error: Error) => console.error('Recovery after incident failed:', error))
         }
       }
       this.changed(taskId)
     }
     return reply
+  }
+
+  /**
+   * The approved test wrapper: the developer (or an agent whose shell results carry no exit
+   * status) runs a command through Codenix, which observes the real exit code locally and
+   * records it against that agent's active session. The source is labeled in every event.
+   */
+  wrap(agent: HostAgent, cwd: string, command: string, exitCode: number | null, output: string): IngestResult {
+    const workspace = this.locate(real(cwd))
+    if (!workspace) return { accepted: false, reason: 'no_workspace' }
+    const session = this.store.latestActiveSession(workspace.id, agent)
+    if (!session) {
+      throw new HttpError(409, 'no_session', `No active ${agent} session was found in this repository. Run the command from inside that agent's tool call.`)
+    }
+    const cleaned = excerpt(redact(stripAnsi(command), { home: homedir() }), 1000).text
+    const text = stripAnsi(output).replace(/\r\n/g, '\n').trim()
+    const out = touchesSensitiveFile(command)
+      ? { text: '[output withheld: the command touches a credential file]', truncated: false, tests: undefined }
+      : { ...excerpt(redact(text, { home: homedir() })), tests: parseTestCounts(text) }
+    const failed = exitCode !== null && exitCode !== 0
+    return this.record(agent, {
+      v: 1,
+      // Unique per wrapper run: a repeated command is a genuinely repeated attempt.
+      sourceKey: `wrap:${randomUUID()}`,
+      weakKey: false,
+      hostSessionId: session.hostSessionId,
+      cwd,
+      observation: {
+        kind: 'tool.end',
+        tool: 'codenix-wrap',
+        operation: cleaned,
+        paths: [],
+        ...(exitCode === null ? { outcome: 'unknown' as const } : { outcome: exitCode === 0 ? ('ok' as const) : ('failed' as const), exitCode }),
+        ...(out.text ? { [failed ? 'errorExcerpt' : 'outputExcerpt']: out.text } : {}),
+        ...(out.truncated ? { truncated: true } : {}),
+        ...(out.tests ? { tests: out.tests } : {}),
+        note: 'Exit status captured locally by the codenix test wrapper, not by the agent.',
+      },
+    })
   }
 
   bind(pendingId: string, taskId: string) {
