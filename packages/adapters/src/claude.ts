@@ -39,7 +39,8 @@ function parse(input: unknown, ctx: ParseContext = {}): Parsed {
 
   if (event === 'SessionStart') return done({ kind: 'start', paths: [], note: (str(raw.source) ?? 'startup').slice(0, 100) })
   // One prompt can stop more than once when a hook continues it, so Stop has no stable key.
-  if (event === 'Stop') return done({ kind: 'stop', paths: [] })
+  // The host sets stop_hook_active once a hook already continued the turn: never block again then.
+  if (event === 'Stop') return done({ kind: 'stop', paths: [], ...(raw.stop_hook_active === true ? { note: 'stop_hook_active: this stop was already continued once.' } : {}) })
   if (event !== 'PreToolUse' && event !== 'PostToolUse' && event !== 'PostToolUseFailure') return unrecognized(event)
 
   const tool = str(raw.tool_name)

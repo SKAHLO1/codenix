@@ -18,10 +18,11 @@ export const codex: Adapter = {
     observe: [...EVENTS],
     failureDetail: 'unverified',
     startupContext: true,
-    stopContinuation: true,
+    // Untested against the real CLI: no Stop continuation is sent to Codex until it is verified.
+    stopContinuation: false,
     evidence: 'live-capture',
     setupNote:
-      'Codex ignores .codex/hooks.json until you trust this project, then skips new hooks until you review them. Open the project in Codex, accept the trust prompt, and run /hooks to review the Codenix entries.',
+      'Codex ignores .codex/hooks.json until you trust this project, then skips new hooks until you review them. Open the project in Codex, accept the trust prompt, and run /hooks to review the Codenix entries. Shell results carry no exit code: run tests through "codenix wrap" so failures are observed.',
   }),
   // Codex takes one command string and does not document which shell runs it on Windows.
   // A bare "node" followed by quoted arguments is valid in cmd, PowerShell and POSIX shells.
