@@ -1,0 +1,19 @@
+{
+  "name": "@codenix/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "codenix": "./dist/codenix.mjs"
+  },
+  "dependencies": {
+    "@codenix/adapters": "workspace:*",
+    "@codenix/contracts": "workspace:*",
+    "@codenix/core": "workspace:*",
+    "@codenix/daemon": "workspace:*",
+    "@codenix/storage": "workspace:*",
+    "@fastify/static": "11.0.0",
+    "fastify": "5.12.10",
+    "zod": "4.6.7"
+  }
+}
