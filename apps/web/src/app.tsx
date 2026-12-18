@@ -5,13 +5,14 @@ import { api, RequestError, restoreSession, signIn, useTask, type Connection } f
 import { Icon, type IconName } from './icons'
 import { Checkpoints, Handoff, Incidents } from './insight'
 import { Agents, Settings } from './pages'
+import { Proof } from './proof'
 
 const PAGES: { name: string; icon: IconName; group?: string; planned?: string }[] = [
   { name: 'Overview', icon: 'grid', group: 'Workspace' },
   { name: 'Activity', icon: 'activity' },
   { name: 'Incidents', icon: 'alert' },
   { name: 'Checkpoints', icon: 'layers', group: 'Session tools' },
-  { name: 'Verification', icon: 'shield', planned: 'Codenix will run the same new test against the code before and after a fix.' },
+  { name: 'Verification', icon: 'shield' },
   { name: 'Handoff', icon: 'swap' },
   { name: 'Agents', icon: 'agent', group: 'Manage' },
   { name: 'Settings', icon: 'settings' },
@@ -199,6 +200,8 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
             <Checkpoints key={taskId} detail={detail} />
           ) : page.name === 'Handoff' ? (
             <Handoff key={taskId} detail={detail} />
+          ) : page.name === 'Verification' ? (
+            <Proof key={taskId} detail={detail} />
           ) : (
             <Overview detail={detail} sessions={sessions} status={status} now={now}>
               <Feed key={taskId} {...feed} limit={7} footer={<a href="#activity">View all activity</a>} />
@@ -253,14 +256,14 @@ function Overview({ detail: { task }, sessions, status, now, children }: Overvie
             </div>
             <dl className="pairs">
               <div><dt>Agent</dt><dd>{latest[0] ? AGENT_NAMES[latest[0].agent] : 'None connected'}</dd></div>
-              <div><dt>Recovery mode</dt><dd>Assisted</dd></div>
+              <div><dt>Recovery mode</dt><dd>{task.mode === 'automatic' ? 'Automatic (reviewed scope)' : 'Assisted'}</dd></div>
               <div><dt>Baseline</dt><dd>{task.replay ? 'Sample' : <span className="mono">{task.baseSha.slice(0, 8)}</span>}{task.branch && ` on ${task.branch}`}</dd></div>
             </dl>
           </section>
           <section className="box pad stack tight">
             <h2>Success criteria</h2>
             <ol className="criteria">{task.criteria.map((c) => <li key={c.id}>{c.text}</li>)}</ol>
-            <p className="small muted">Not checked yet. Verification is still to be built.</p>
+            <p className="small muted">See the Verification page for criterion-by-criterion results.</p>
           </section>
         </div>
       </div>

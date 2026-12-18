@@ -45,7 +45,7 @@ export function Settings({ task, onDelete, onSignOut, onSample }: SettingsProps)
       <section className="box pad stack tight">
         <h2>Privacy</h2>
         <p>Codenix keeps commands, short output excerpts and file names on this computer for 7 days. It masks anything that looks like a secret before saving. It does not save file contents or your conversation.</p>
-        <p>Nothing is sent to a model or any other service.</p>
+        <p>Nothing leaves this computer unless you ask for a suggestion: then the approved incident summary (objective, criteria, the failed operation and its error, file paths) is sent to the configured provider — Fireworks Nexus when a key is set, otherwise a local labeled fixture. Test vectors are generated the same way. Everything else, including verification, stays local.</p>
       </section>
       <section className="box pad stack tight">
         <h2>Sample</h2>

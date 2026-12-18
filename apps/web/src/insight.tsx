@@ -9,6 +9,8 @@ import type {
   HostAgent,
   Incident,
   IncidentDetail,
+  Intervention,
+  SuggestionRecord,
   TaskDetail,
 } from '@codenix/contracts'
 import { AGENT_NAMES, clock } from './activity'
@@ -44,6 +46,9 @@ export function Incidents({ detail }: { detail: TaskDetail }) {
   const [error, setError] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
   const [evidence, setEvidence] = useState<IncidentDetail | null>(null)
+  const [suggestions, setSuggestions] = useState<Record<string, SuggestionRecord[]>>({})
+  const [queued, setQueued] = useState<Record<string, string>>({})
+  const [busyId, setBusyId] = useState<string | null>(null)
 
   const load = useCallback(() => {
     api<{ incidents: Incident[] }>('GET', `/v1/tasks/${task.id}/incidents`).then(
@@ -56,8 +61,43 @@ export function Incidents({ detail }: { detail: TaskDetail }) {
   }, [task.id, task.lastSeq])
   useEffect(() => void load(), [load])
 
+  const loadSuggestions = useCallback((id: string) => {
+    api<{ suggestions: SuggestionRecord[] }>('GET', `/v1/incidents/${id}/suggestions`).then(
+      (r) => setSuggestions((old) => ({ ...old, [id]: r.suggestions })),
+      () => {},
+    )
+  }, [])
+
   const act = (id: string, action: 'dismiss' | 'mute') =>
     api('POST', `/v1/incidents/${id}/actions`, { action }).then(load, (e: Error) => setError(e.message))
+  const suggest = (id: string) => {
+    setBusyId(id)
+    api<SuggestionRecord>('POST', `/v1/incidents/${id}/actions`, { action: 'suggest' })
+      .then(
+        (s) => {
+          setSuggestions((old) => ({ ...old, [id]: [s, ...(old[id] ?? []).filter((x) => x.id !== s.id)] }))
+          setError('')
+        },
+        (e: Error) => {
+          setError(e.message)
+          loadSuggestions(id)
+        },
+      )
+      .finally(() => setBusyId(null))
+  }
+  const send = (id: string) => {
+    setBusyId(id)
+    api<Intervention>('POST', `/v1/incidents/${id}/actions`, { action: 'send' })
+      .then(
+        (i) => {
+          setQueued((old) => ({ ...old, [id]: `Queued (${i.state}). The instruction is sent at the next eligible Stop event of this session.` }))
+          setError('')
+          load()
+        },
+        (e: Error) => setError(e.message),
+      )
+      .finally(() => setBusyId(null))
+  }
   const toggle = (id: string) => {
     if (openId === id) {
       setOpenId(null)
@@ -66,6 +106,7 @@ export function Incidents({ detail }: { detail: TaskDetail }) {
     }
     setOpenId(id)
     api<IncidentDetail>('GET', `/v1/incidents/${id}`).then(setEvidence, (e: Error) => setError(e.message))
+    loadSuggestions(id)
   }
   const agentOf = (sessionId: string) => AGENT_NAMES[sessions.find((s) => s.id === sessionId)?.agent ?? 'replay']
 
@@ -105,11 +146,40 @@ export function Incidents({ detail }: { detail: TaskDetail }) {
                   </button>
                   {i.status === 'open' && (
                     <>
+                      <button onClick={() => suggest(i.id)} disabled={busyId === i.id}>Suggest a fix</button>
                       <button onClick={() => void act(i.id, 'dismiss')}>Dismiss</button>
                       <button onClick={() => void act(i.id, 'mute')}>Mute this signature</button>
                     </>
                   )}
                 </div>
+                {queued[i.id] && <p className="small">{queued[i.id]}</p>}
+                {suggestions[i.id]?.slice(0, 2).map((s) => (
+                  <div key={s.id} className="suggestion">
+                    <div className="row small">
+                      <span className={`tag ${s.source === 'fireworks' ? 'modified' : ''}`}>{s.source === 'fireworks' ? 'Fireworks Nexus' : 'labeled fixture'}</span>
+                      <span className="pill">{s.status}</span>
+                      <span className="muted">hypothesis, not fact</span>
+                    </div>
+                    {s.status === 'rejected' ? (
+                      <p className="small muted">Rejected response: {s.payload.nextAction}</p>
+                    ) : (
+                      <>
+                        <p><b>Hypothesis:</b> {s.payload.hypothesis}</p>
+                        <p><b>Next action:</b> {s.payload.nextAction}</p>
+                        <p className="small muted">
+                          Check <span className="mono">{s.payload.checkId}</span> · files <span className="mono">{s.payload.affectedPaths.join(', ')}</span> · evidence <span className="mono">{s.payload.evidenceIds.join(', ')}</span>
+                        </p>
+                        {s.note && <p className="small muted">{s.note}</p>}
+                        <div className="row">
+                          <button onClick={() => void navigator.clipboard?.writeText(`${s.payload.hypothesis}\n${s.payload.nextAction}`)}>Copy</button>
+                          {i.status === 'open' && s.status === 'ready' && (
+                            <button onClick={() => send(i.id)} disabled={busyId === i.id}>Send at next stop</button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ))}
                 {openId === i.id && evidence?.incident.id === i.id && (
                   <div className="detail" style={{ padding: 0 }}>
                     <ol className="criteria">
@@ -129,7 +199,7 @@ export function Incidents({ detail }: { detail: TaskDetail }) {
       </section>
       <p className="small muted">
         Dismissing closes one incident for the rest of its streak. Muting stops that exact signature from alerting again in this session.
-        Suggestions and sending an instruction are not built yet.
+        Suggestions are always shown as hypotheses. Sending one queues a single instruction for the next eligible Stop event; Claude Code only for now.
       </p>
     </div>
   )
