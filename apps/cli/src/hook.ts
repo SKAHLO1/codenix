@@ -31,7 +31,8 @@ async function readInput(): Promise<string> {
   return text
 }
 
-function post(port: number, token: string, envelope: HookEnvelope): Promise<void> {
+/** Returns the host-specific response (a Stop continuation), when the daemon sent one. */
+function post(port: number, token: string, envelope: HookEnvelope): Promise<Record<string, unknown> | undefined> {
   return new Promise((resolve, reject) => {
     const body = JSON.stringify(envelope)
     const req = request(
@@ -40,9 +41,21 @@ function post(port: number, token: string, envelope: HookEnvelope): Promise<void
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
       },
       (res) => {
-        res.resume()
-        if (res.statusCode === 200) resolve()
-        else reject(new Error(`the daemon answered ${res.statusCode}`))
+        let text = ''
+        res.setEncoding('utf8')
+        res.on('data', (chunk: string) => {
+          if (text.length < 64 * 1024) text += chunk
+        })
+        res.on('end', () => {
+          if (res.statusCode !== 200) return reject(new Error(`the daemon answered ${res.statusCode}`))
+          try {
+            const parsed = JSON.parse(text) as { response?: unknown }
+            const response = parsed && typeof parsed.response === 'object' && parsed.response !== null ? (parsed.response as Record<string, unknown>) : undefined
+            resolve(response)
+          } catch {
+            resolve(undefined)
+          }
+        })
       },
     )
     req.on('timeout', () => req.destroy(new Error('the daemon did not answer in time')))
@@ -98,7 +111,10 @@ async function main() {
     const token = readFileSync(paths.bridgeToken, 'utf8').trim()
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        return await post(port, token, envelope)
+        const response = await post(port, token, envelope)
+        // The only thing this bridge ever prints to stdout is the host's own hook protocol.
+        if (response) process.stdout.write(JSON.stringify(response) + '\n')
+        return
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ECONNREFUSED') break
         reason = (error as Error).message

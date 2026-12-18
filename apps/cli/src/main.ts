@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
@@ -11,8 +12,10 @@ import {
   type HandoffImport,
   type HandoffValidation,
   type PendingSession,
+  type RecoveryStatus,
   type Task,
   type TaskDetail,
+  type VerificationReport,
   type Workspace,
 } from '@codenix/contracts'
 import { dataDir } from '@codenix/storage/home'
@@ -37,6 +40,10 @@ const HELP = `Codenix watches a coding agent and shows where it gets stuck.
                                      Export a handoff brief and JSON
   codenix handoff --from <file|dir> [--yes]    Review and import a handoff
   codenix resume --from <file|dir> [--yes]     Same as "handoff --from"
+  codenix verify [--task id] [--json]          Run the same new test on baseline and candidate
+  codenix recovery [on|off|status] [--include path] [--yes]
+                                              Control automatic recovery for the active task
+  codenix wrap [--agent codex] -- <command>    Run a command with its exit status observed
   codenix connect <claude|codex> [--apply]    Preview or install agent hooks
   codenix disconnect <claude|codex>  Remove only the Codenix hooks
   codenix replay                     Play a labeled sample, no agent needed
@@ -61,6 +68,7 @@ async function main(argv: string[]): Promise<void> {
       out: { type: 'string' },
       from: { type: 'string' },
       task: { type: 'string' },
+      agent: { type: 'string' },
       yes: { type: 'boolean', short: 'y', default: false },
       json: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -172,6 +180,82 @@ async function main(argv: string[]): Promise<void> {
     case 'resume': {
       if (!flags.from) throw new CliError('Use --from <file or folder> to import a handoff.')
       return importHandoff(flags.from, { repo, yes: flags.yes, json: flags.json, print })
+    }
+    case 'verify': {
+      const id = flags.task ?? (await onlyActive(await register()))
+      let report = await api<VerificationReport>('POST', `/v1/tasks/${encodeURIComponent(id)}/verifications`, {})
+      const deadline = Date.now() + 150_000
+      while (report.state === 'running' && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 1000))
+        report = await api<VerificationReport>('GET', `/v1/verifications/${report.id}`)
+      }
+      if (report.state === 'running') throw new CliError('The verification is still running. Check the dashboard for its result.', 2)
+      const lines = [
+        `Verification ${report.id}`,
+        `Verdict: ${report.verdict ?? report.state}${report.stale ? ' (stale: files changed after the run)' : ''}`,
+        ...report.criteria.map((c) => `  ${c.status.padEnd(9)} ${c.id}: ${c.text}`),
+        `Suite: baseline ${report.suite.baseline?.status ?? 'not run'}, candidate ${report.suite.candidate?.status ?? 'not run'}`,
+        ...report.limitations.map((l) => `Note: ${l}`),
+        report.nextAction,
+        `Report: GET /v1/verifications/${report.id}/export?format=md`,
+      ]
+      return print(report, lines.join('\n'))
+    }
+    case 'recovery': {
+      const sub = args[0] ?? 'status'
+      const id = flags.task ?? (await onlyActive(await register()))
+      if (sub === 'status') {
+        const status = await api<RecoveryStatus>('GET', `/v1/tasks/${encodeURIComponent(id)}/recovery`)
+        const lines = [
+          `Mode: ${status.mode} (policy v${status.policyVersion})`,
+          `Interventions used: ${status.usedThisTask} of ${status.limits.maxPerTask}`,
+          `Provider: ${status.provider.label}`,
+          ...status.interventions.map((i) => `  ${i.state.padEnd(12)} ${i.note ?? ''}`.trimEnd()),
+        ]
+        return print(status, lines.join('\n'))
+      }
+      if (sub === 'off') {
+        const status = await api<RecoveryStatus>('POST', `/v1/tasks/${encodeURIComponent(id)}/recovery/cancel`)
+        return print(status, 'Recovery cancelled and set to assisted. The host agent may still be running.')
+      }
+      if (sub === 'on') {
+        if (!flags.include.length) throw new CliError('Name the reviewed file scope with --include, for example --include src.')
+        if (!flags.yes && process.stdin.isTTY && !flags.json) {
+          console.log(`Automatic recovery can send one corrective instruction per incident (at most ${'2'} per task, 120 seconds each) to the next Claude Code Stop event.`)
+          console.log(`Files in scope: ${flags.include.join(', ')}`)
+          console.log('Suggestions come from the configured provider; nothing runs outside the isolated runner.')
+          if (!(await confirm('Enable automatic recovery?'))) throw new CliError('Cancelled. Recovery stays assisted.')
+        }
+        const status = await api<RecoveryStatus>('POST', `/v1/tasks/${encodeURIComponent(id)}/recovery`, { mode: 'automatic', confirmedScope: flags.include })
+        return print(status, `Automatic recovery is on (policy v${status.policyVersion}). Stop it any time with "codenix recovery off".`)
+      }
+      throw new CliError('Use "codenix recovery on", "off" or "status".')
+    }
+    case 'wrap': {
+      if (!args.length) throw new CliError('Name the command after --, for example: codenix wrap -- pnpm vitest run')
+      // Args are quoted only when they contain whitespace; anything more exotic belongs in a script file.
+      const command = args.map((a) => (/\s/.test(a) ? `"${a.replace(/"/g, '')}"` : a)).join(' ')
+      const agent = HostAgent.safeParse(flags.agent ?? 'codex')
+      if (!agent.success) throw new CliError('--agent must be claude or codex.')
+      const result = spawnSync(command, { shell: true, windowsHide: true, maxBuffer: 1024 * 1024, timeout: 300_000, cwd: repo })
+      const output = `${result.stdout?.toString() ?? ''}${result.stderr ? '\n' + result.stderr.toString() : ''}`.trim().slice(0, 64 * 1024)
+      const exit = result.status
+      try {
+        await api('POST', '/v1/wrap', {
+          agent: agent.data,
+          cwd: repo,
+          command,
+          exitCode: exit,
+          output,
+        })
+      } catch (error) {
+        // Never let observation break the agent's own command.
+        console.error(`codenix: ${(error as Error).message}`)
+      }
+      if (result.stdout) process.stdout.write(result.stdout)
+      if (result.stderr) process.stderr.write(result.stderr)
+      process.exitCode = exit ?? 1
+      return
     }
     case 'connect': {
       if (flags.preview && flags.apply) throw new CliError('Choose either --preview or --apply.')
