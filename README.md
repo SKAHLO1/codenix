@@ -2,7 +2,7 @@
 
 Codenix watches a coding agent while it works and shows you where it gets stuck. It runs entirely on your computer.
 
-**Status: early build.** You can watch Claude Code or Codex CLI live, see repeated failures grouped into one incident, save checkpoints and export or import a handoff. Verification and automatic recovery are not built yet. Codex shell results carry no exit code, so repeated-failure detection only works where the agent reports one (Claude Code today). See [docs/progress.md](docs/progress.md).
+**Status: early build.** You can watch Claude Code or Codex CLI live, see repeated failures grouped into one incident, get a validated suggestion, save checkpoints, export or import a handoff, verify a fix with the same new test on both snapshots inside an isolated Docker runner, and let automatic recovery send one corrective instruction at the next Claude Code Stop and verify the result. Codex shell results carry no exit code; run tests through `codenix wrap` so failures are observed, and Codex recovery delivery stays off until its Stop continuation is verified. See [docs/progress.md](docs/progress.md).
 
 ## Set up
 
@@ -43,6 +43,17 @@ pnpm codenix handoff --from ./handoff --repo ../my-app   # review, then add --ye
 ```
 
 The next session of the target agent shows the reviewed brief as a start event in its stream.
+
+Verify a fix, control recovery, or observe a command's exit status:
+
+```sh
+pnpm codenix verify --repo ../my-app                       # needs Docker and `pnpm runner:image`
+pnpm codenix recovery on --include src --repo ../my-app    # automatic mode, reviewed scope
+pnpm codenix recovery off --repo ../my-app
+pnpm codenix wrap --agent codex -- pnpm vitest run         # run inside the agent's shell
+```
+
+Suggestions come from Fireworks Nexus (model `auto`) when `FIREWORKS_API_KEY` is set as a server-side environment variable for the daemon; otherwise a clearly labeled local fixture provider is used and nothing leaves the machine.
 
 ## Privacy
 

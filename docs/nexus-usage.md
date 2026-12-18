@@ -18,10 +18,11 @@ Nexus CLI 0.12.9. The Nexus key expires 24 December 2026, after the submission d
 
 | Dates | Agent | Work |
 |---|---|---|
-| 16–18 December | Claude Code desktop app, Anthropic directly | M0 and M1, the Codex trace capture and the isolated test runner. Everything in the repository up to 18 December |
+| 16–18 December | Claude Code desktop app, Anthropic directly | M0 and M1, the Codex trace capture and the isolated test runner (everything before the M2 handoff) |
 
 ## Work done through Nexus
 
 | Date | Agent | Model option | Work | Evidence |
 |---|---|---|---|---|
+| 18 December 2026 (evening) | Claude Code 2.1.336, terminal | Nexus Auto (`auto[1m]`), as shown by `/model` in that session | M3 and M4: F03 provider stack (Fireworks client + labeled fixture), F06 test vectors with dual isolated runs, F07 verdicts and report, F08 recovery controller with Stop delivery, F09 `codenix wrap` exit-status wrapper, Proof page and recovery controls, T03/T06/T08 tests, docs | `nexus claude usage --nexus-only` (for the developer to run and confirm; not yet checked by the agent) |
 | 18 December 2026 | Claude Code 2.1.336, terminal | Nexus Auto (`auto[1m]`), as shown by `/model` in that session | M2: F02 deterministic repeated-failure detector, F04 checkpoints with drift, F05 handoff export and import, CLI `checkpoint`/`handoff`/`resume` commands, Incidents/Checkpoints/Handoff dashboard pages, T02/T04/T05 tests, docs | `nexus claude usage --nexus-only` (for the developer to run and confirm; not yet checked by the agent) |

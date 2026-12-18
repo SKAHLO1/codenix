@@ -58,7 +58,7 @@ Codex ran on Fireworks Nexus (`model_provider = "fireworks-ai"`, `model = "nexus
 
 The sanitized capture is [tests/traces/codex-0.179.0-basic.json](../tests/traces/codex-0.179.0-basic.json). The parser tests run against it.
 
-- **Shell results carry no exit status.** `tool_name` is `Bash`. `tool_response` is a plain string with the command output only. A command that exited non-zero sent `"boom\n"`, so Codenix reports it as `unknown`, never as failed. Repeated-failure detection for Codex needs another signal, such as the fixture test wrapper described in the plan.
+- **Shell results carry no exit status.** `tool_name` is `Bash`. `tool_response` is a plain string with the command output only. A command that exited non-zero sent `"boom\n"`, so Codenix reports it as `unknown`, never as failed. The plan's approved test wrapper is now implemented: `codenix wrap -- <command>` runs the command locally, records the real exit status against the Codex session (labeled in every event) and passes the command's own output and exit code through. Tested through the shipped CLI in `tests/integration/m4.test.ts`; a live Codex session using it has not been recorded yet.
 - `apply_patch` results start with `Exit code: 0`, so file edits are reported as successful changes. The patch body is in `tool_input.command`. The bridge keeps only the file paths.
 - `tool_use_id` matches between `PreToolUse` and `PostToolUse`. Tool events also carry `turn_id`. `SessionStart` has none.
 - `Stop` carries `stop_hook_active` and `last_assistant_message`. The bridge drops the message.
@@ -66,4 +66,4 @@ The sanitized capture is [tests/traces/codex-0.179.0-basic.json](../tests/traces
 - **Project hooks need a trusted project.** `.codex/hooks.json` in an untrusted folder is ignored with the warning "Untrusted project-local configuration is disabled". The user must trust the project (`codex exec --trust`, or opening it in Codex) and then review the hooks through `/hooks`. The capture passed the same hooks for one run with `-c hooks={…}` and `--dangerously-bypass-hook-trust`, so no trust setting was saved.
 - **Live bridge check.** `codenix connect codex --apply` wrote the hooks. Codex then ran those exact commands, with quoted paths containing spaces, and the daemon recorded 3 tool calls on the active task.
 
-Not yet tested on Codex: a guarded Stop continuation, and startup context.
+Not yet tested on Codex: a guarded Stop continuation (the capability is reported as false and no instruction is sent to Codex), and startup context.
