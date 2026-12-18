@@ -39,6 +39,8 @@ export function computeVerdict(input: VerdictInput): VerdictResult {
 
   if (failed.length || suiteCandidateFailed) {
     if (failed.length) limitations.push(`The candidate violates ${failed.length} criterion: ${failed.map((c) => c.criterionId).join(', ')}.`)
+    const bothFailed = failed.filter((c) => c.before.status === 'failed' && c.after.status === 'failed')
+    if (bothFailed.length) limitations.push(`Criterion ${bothFailed.map((c) => c.criterionId).join(', ')} failed on both snapshots, so the candidate does not meet it; if the two failure messages differ, review the generated test source before changing code.`)
     if (suiteCandidateFailed) limitations.push(preExisting ? 'The existing suite already failed on the baseline; those failures are pre-existing.' : 'The existing suite fails on the candidate.')
     return {
       verdict: 'failed',

@@ -58,6 +58,7 @@ describe('F07 verdict engine', () => {
     const out = computeVerdict({ cases: [caseOf('c1', 'verified'), caseOf('c2', 'failed')], suiteBaseline: suite('passed'), suiteCandidate: suite('passed'), runsAvailable: true })
     expect(out.verdict).toBe('failed')
     expect(out.nextAction).toContain('c2')
+    expect(out.limitations.join(' ')).toContain('failed on both snapshots')
   })
   it('an existing suite failure on the candidate is a failure; on both it is pre-existing', () => {
     const candidate = computeVerdict({ cases: [caseOf('c1', 'verified')], suiteBaseline: suite('passed'), suiteCandidate: suite('failed', 1), runsAvailable: true })
