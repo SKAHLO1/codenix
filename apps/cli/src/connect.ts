@@ -60,7 +60,7 @@ function guard<T>(fn: () => T): T {
 export function connect(name: string | undefined, repo: string, apply: boolean) {
   const { adapter, root, file } = target(name, repo)
   const bridge = join(dirname(fileURLToPath(import.meta.url)), BRIDGE_FILE)
-  if (!existsSync(bridge)) throw new CliError('The hook bridge is missing. Run "pnpm build" first.', 3)
+  if (!existsSync(bridge)) throw new CliError('The hook bridge is missing from this install. Reinstall codenix, or run "pnpm build" in the repository.', 3)
   const before = read(file)
   // Pin a custom data directory, because the agent may not inherit this shell's environment.
   const args = process.env.CODENIX_HOME ? ['--home', resolve(process.env.CODENIX_HOME)] : []

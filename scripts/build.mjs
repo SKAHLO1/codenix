@@ -8,6 +8,7 @@ await build({
   entryPoints: { codenix: 'apps/cli/src/main.ts' },
   outdir: 'apps/cli/dist',
   outExtension: { '.js': '.mjs' },
+  banner: { js: '#!/usr/bin/env node' },
   external: ['fastify', '@fastify/static', 'zod'],
 })
 await build({
