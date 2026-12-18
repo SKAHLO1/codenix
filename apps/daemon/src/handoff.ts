@@ -1,9 +1,11 @@
 import { homedir } from 'node:os'
+import { adapters } from '@codenix/adapters'
 import type {
   CheckpointMeta,
   CheckpointPayload,
   Criterion,
   Drift,
+  EventV1,
   HandoffBundle,
   HandoffExport,
   HandoffFrom,
@@ -71,6 +73,23 @@ export class HandoffService {
       consumedAt: null,
     })
     return { bundle, markdown: bundle.brief }
+  }
+
+  /**
+   * Startup context for the session a brief was bound to. The first SessionStart consumes the
+   * handoff (marking delivery only when the host actually gets a shaped response); a later
+   * compact or clear start of the same session redelivers it. No model call is involved.
+   */
+  startupContext(agent: HostAgent, taskId: string, sessionId: string, event: EventV1): { response?: Record<string, unknown> } | undefined {
+    const bound = this.store.boundHandoffForSession(sessionId)
+    if (!bound || bound.taskId !== taskId || bound.to !== agent) return undefined
+    const first = bound.status !== 'consumed'
+    const reset = /^(compact|clear)\b/i.test(event.note ?? '')
+    if (!first && !reset) return undefined
+    const response = adapters[agent].startupResponse?.(bound.brief)
+    if (first) this.store.consumeHandoff(bound.id, sessionId)
+    if (response) this.store.markHandoffDelivered(bound.id)
+    return response ? { response } : undefined
   }
 
   private locate(taskId: string) {

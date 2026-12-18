@@ -16,6 +16,8 @@ export type EventProcessor = { process(task: Task, workspace: Workspace, event: 
 
 /** Host-specific hook output (a Stop continuation) for the bridge to print. */
 export type StopHook = (task: Task, sessionId: string, event: EventV1) => { response?: Record<string, unknown> } | undefined
+/** Host-specific hook output for a SessionStart event (startup context carrying a handoff brief). */
+export type StartHook = (agent: HostAgent, task: Task, sessionId: string, event: EventV1) => { response?: Record<string, unknown> } | undefined
 
 export type IngestHooks = {
   /** Takes the incident checkpoint, synchronously after the event commits. */
@@ -24,6 +26,8 @@ export type IngestHooks = {
   onIncident?: (incidentId: string) => Promise<void> | void
   /** Runs inside the ingest transaction. May return a host-specific response for the bridge. */
   onStop?: StopHook
+  /** Runs inside the ingest transaction for a SessionStart event. May return startup context for the bridge. */
+  onStart?: StartHook
   /** Runs inside the ingest transaction for every other event. */
   onEvent?: (taskId: string, sessionId: string, event: EventV1) => void
 }
@@ -59,13 +63,15 @@ export class Ingest {
       let session = this.store.activeSession(workspace.id, agent, envelope.hostSessionId)
       if (!session) {
         const tasks = this.store.activeTasks(workspace.id)
-        if (tasks.length !== 1) {
+        // A reviewed handoff names the task its target agent should resume; use it only when unambiguous.
+        const candidates = tasks.length === 1 ? tasks : tasks.filter((t) => this.store.pendingHandoff(t.id, agent))
+        if (candidates.length !== 1) {
           // Never guess which task an agent belongs to. The developer binds it.
           this.store.notePending(workspace.id, agent, envelope.hostSessionId)
           return { accepted: false, reason: 'needs_task' }
         }
         const sawStart = envelope.observation.kind === 'start' || envelope.observation.kind === 'gap'
-        session = this.attach(workspace.id, tasks[0]!.id, agent, envelope.hostSessionId, sawStart)
+        session = this.attach(workspace.id, candidates[0]!.id, agent, envelope.hostSessionId, sawStart)
       }
       const paths = envelope.observation.paths.map((p) => {
         const absolute = isAbsolute(p) ? p : join(cwd, p)
@@ -89,7 +95,11 @@ export class Ingest {
         }
         // Recovery delivery is claimed in the same transaction as the Stop event itself.
         if (event.kind === 'stop') response = this.hooks?.onStop?.(task, session.id, event)?.response
-        else this.hooks?.onEvent?.(task.id, session.id, event)
+        else {
+          // A handoff brief is delivered as startup context on the host's SessionStart event.
+          if (event.kind === 'start') response = this.hooks?.onStart?.(agent, task, session.id, event)?.response
+          this.hooks?.onEvent?.(task.id, session.id, event)
+        }
       }
       return { accepted: true, seq: event?.seq ?? null, duplicate: !event, taskId: session.taskId, incidentOpened, incidentId, response }
     })
@@ -182,7 +192,8 @@ export class Ingest {
           note: `Resumed from handoff checkpoint #${handoff.seq}. Review the brief on the Handoff page before continuing. Automatic recovery stays off.`,
         },
       })
-      this.store.consumeHandoff(handoff.id, id)
+      // Bound here; consumed only when the host's SessionStart actually carries the brief.
+      this.store.bindHandoff(handoff.id, id)
     }
     return { id, taskId }
   }

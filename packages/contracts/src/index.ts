@@ -236,6 +236,10 @@ export type HandoffMeta = {
   brief: string
   createdAt: string
   consumedAt: string | null
+  /** The session the brief was bound to (set at attach, before delivery). */
+  boundSessionId: string | null
+  /** When the host-shaped startup context was handed to the bridge; null when only the visible start event delivered it. */
+  deliveredAt: string | null
 }
 export type HandoffExport = { bundle: HandoffBundle; markdown: string }
 export type HandoffPreview = {

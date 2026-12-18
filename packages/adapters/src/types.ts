@@ -32,4 +32,9 @@ export interface Adapter {
   capabilities(): Capabilities
   parse(raw: unknown, context?: ParseContext): Parsed
   handler(node: string, bridge: string, args: string[]): Record<string, unknown>
+  /**
+   * Host-shaped SessionStart output carrying a handoff brief, printed by the bridge on stdout.
+   * Absent when the host's startup-context contract has not been verified against a real CLI.
+   */
+  startupResponse?(brief: string): Record<string, unknown> | undefined
 }

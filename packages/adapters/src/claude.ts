@@ -23,6 +23,16 @@ export const claude: Adapter = {
   // Exec form: no shell, so spaces in paths are safe on every platform.
   handler: (node, bridge, args) => ({ type: 'command', command: node, args: [bridge, 'claude', ...args], timeout: 5 }),
   parse,
+  // Documented SessionStart contract: stdout JSON with hookSpecificOutput.additionalContext.
+  startupResponse: (brief) => ({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: clampBrief(brief) } }),
+}
+
+const BRIEF_CONTEXT_LIMIT = 60_000
+
+function clampBrief(brief: string): string {
+  if (brief.length <= BRIEF_CONTEXT_LIMIT) return brief
+  const rest = brief.length - BRIEF_CONTEXT_LIMIT
+  return `${brief.slice(0, BRIEF_CONTEXT_LIMIT)}\n[handoff brief truncated: ${rest} more characters are on the Handoff page and in handoff.md]`
 }
 
 function parse(input: unknown, ctx: ParseContext = {}): Parsed {

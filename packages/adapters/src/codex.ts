@@ -17,7 +17,8 @@ export const codex: Adapter = {
   capabilities: () => ({
     observe: [...EVENTS],
     failureDetail: 'unverified',
-    startupContext: true,
+    // SessionStart output is not consumed by Codex CLI 0.179 until proven; the brief arrives via the visible start event.
+    startupContext: false,
     // Untested against the real CLI: no Stop continuation is sent to Codex until it is verified.
     stopContinuation: false,
     evidence: 'live-capture',

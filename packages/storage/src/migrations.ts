@@ -120,4 +120,8 @@ export const MIGRATIONS = [
   CREATE INDEX verifications_by_task ON verifications(task_id, created_at);
   CREATE TABLE model_calls (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, at TEXT NOT NULL) STRICT;
   `,
+  // 4: startup delivery of a bound handoff brief
+  `
+  ALTER TABLE handoffs ADD COLUMN delivered_at TEXT;
+  `,
 ]

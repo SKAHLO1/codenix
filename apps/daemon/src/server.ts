@@ -122,6 +122,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     },
     onIncident: (incidentId) => recovery.onIncident(incidentId),
     onStop: (task, sessionId, event) => recovery.onStop(task, sessionId, event),
+    onStart: (agent, task, sessionId, event) => handoff.startupContext(agent, task.id, sessionId, event),
     onEvent: (taskId, sessionId, event) => recovery.onEvent(taskId, sessionId, event),
   })
   // Restart safety: expire stale deliveries and restore counters from storage; never resend.

@@ -21,6 +21,8 @@ import type {
 import { MIGRATIONS } from './migrations'
 
 type Row = Record<string, SQLInputValue>
+/** A brief bound to a session that has been idle this long may be rebound to a new session. */
+export const HANDOFF_REBIND_IDLE_MS = 15 * 60 * 1000
 export type NewEvent = { sourceKey: string; weakKey: boolean; observation: Observation }
 export type StoreOptions = { now?: () => Date; newId?: () => string }
 /** One failed attempt as the detector keeps it, inside the current streak window. */
@@ -411,7 +413,7 @@ export class Store {
 
   // Handoffs (F05)
 
-  insertHandoff(h: HandoffMeta) {
+  insertHandoff(h: Omit<HandoffMeta, 'boundSessionId' | 'deliveredAt'>) {
     this.run(
       `INSERT INTO handoffs (id, task_id, to_agent, checkpoint_seq, checkpoint_digest, bundle_digest, status, drift, brief, created_at, consumed_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -425,17 +427,37 @@ export class Store {
     const row = this.get('SELECT * FROM handoffs WHERE id = ?', id)
     return row && toHandoff(row)
   }
-  /** A reviewed brief waiting for the next session of the target agent on this task. */
+  /**
+   * A reviewed brief waiting for the next session of the target agent on this task. A brief
+   * already bound to a live session is not offered again until that session is archived or idle.
+   */
   pendingHandoff(taskId: string, agent: string): { id: string; seq: number } | undefined {
+    const idleBefore = new Date(Date.parse(this.now()) - HANDOFF_REBIND_IDLE_MS).toISOString()
     const row = this.get(
-      `SELECT id, checkpoint_seq FROM handoffs WHERE task_id = ? AND to_agent = ? AND status = 'reviewed' AND consumed_at IS NULL
-       ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-      taskId, agent,
+      `SELECT h.id, h.checkpoint_seq FROM handoffs h
+       LEFT JOIN sessions s ON s.id = h.consumed_by_session
+       WHERE h.task_id = ? AND h.to_agent = ? AND h.status = 'reviewed' AND h.consumed_at IS NULL
+         AND (h.consumed_by_session IS NULL OR s.id IS NULL OR s.archived_at IS NOT NULL OR s.last_seen < ?)
+       ORDER BY h.created_at DESC, h.rowid DESC LIMIT 1`,
+      taskId, agent, idleBefore,
     )
     return row && { id: String(row.id), seq: Number(row.checkpoint_seq) }
   }
+  /** Binds a reviewed brief to a session without marking it delivered yet. */
+  bindHandoff(id: string, sessionId: string) {
+    this.run('UPDATE handoffs SET consumed_by_session = ? WHERE id = ?', sessionId, id)
+  }
   consumeHandoff(id: string, sessionId: string) {
     this.run("UPDATE handoffs SET status = 'consumed', consumed_at = ?, consumed_by_session = ? WHERE id = ?", this.now(), sessionId, id)
+  }
+  /** Records that the host-shaped startup context for this brief was handed to the bridge. */
+  markHandoffDelivered(id: string) {
+    this.run('UPDATE handoffs SET delivered_at = ? WHERE id = ?', this.now(), id)
+  }
+  /** The latest handoff bound to a session, for startup delivery and compact redelivery. */
+  boundHandoffForSession(sessionId: string): HandoffMeta | undefined {
+    const row = this.get('SELECT * FROM handoffs WHERE consumed_by_session = ? ORDER BY created_at DESC, rowid DESC LIMIT 1', sessionId)
+    return row && toHandoff(row)
   }
 
   // Suggestions (F03)
@@ -615,6 +637,8 @@ const toHandoff = (r: Row): HandoffMeta => ({
   brief: String(r.brief),
   createdAt: String(r.created_at),
   consumedAt: r.consumed_at === null || r.consumed_at === undefined ? null : String(r.consumed_at),
+  boundSessionId: r.consumed_by_session === null || r.consumed_by_session === undefined ? null : String(r.consumed_by_session),
+  deliveredAt: r.delivered_at === null || r.delivered_at === undefined ? null : String(r.delivered_at),
 })
 const toWorkspace = (r: Row): Workspace => ({
   id: String(r.id), root: String(r.root), name: String(r.name), repoId: String(r.repo_id), createdAt: String(r.created_at),
