@@ -14,6 +14,19 @@ pnpm build
 pnpm codenix daemon
 ```
 
+### Or install it as a package
+
+`pnpm package` builds and packs everything into `pack/codenix-0.1.0.tgz`: the CLI, the hook bridge, the dashboard and the runner image files. Install that tarball and call `codenix` directly, without the repository:
+
+```sh
+npm install -g ./pack/codenix-0.1.0.tgz    # once published: npm install -g codenix
+codenix runner build                       # once: builds the pinned Docker test runner image
+codenix daemon
+codenix open                               # in a second terminal
+```
+
+The rest of this file writes `pnpm codenix ...`, which runs the same CLI from the repository; from an installed package the commands are just `codenix ...`.
+
 Leave that running. In a second terminal, get a sign-in code and the dashboard address:
 
 ```sh
@@ -47,7 +60,7 @@ The next session of the target agent shows the reviewed brief as a start event i
 Verify a fix, control recovery, or observe a command's exit status:
 
 ```sh
-pnpm codenix verify --repo ../my-app                       # needs Docker and `pnpm runner:image`
+pnpm codenix verify --repo ../my-app                       # needs Docker and `codenix runner build` (in the repo: `pnpm runner:image`)
 pnpm codenix recovery on --include src --repo ../my-app    # automatic mode, reviewed scope
 pnpm codenix recovery off --repo ../my-app
 pnpm codenix wrap --agent codex -- pnpm vitest run         # run inside the agent's shell
