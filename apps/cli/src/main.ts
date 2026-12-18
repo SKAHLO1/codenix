@@ -18,12 +18,16 @@ import {
   type VerificationReport,
   type Workspace,
 } from '@codenix/contracts'
+import { RUNNER_IMAGE, runnerStatus } from '@codenix/runner'
 import { dataDir } from '@codenix/storage/home'
 import { api, CliError, daemonInfo } from './client'
 import { connect, disconnect } from './connect'
 import { doctor } from './doctor'
 
 const DEFAULT_PORT = 47321
+const distDir = dirname(fileURLToPath(import.meta.url))
+/** First location that exists: the published package layout, then the repository layout. */
+const asset = (...paths: string[]) => paths.find((path) => existsSync(path))
 const HELP = `Codenix watches a coding agent and shows where it gets stuck.
 
   codenix daemon [--port ${DEFAULT_PORT}]        Run the local service
@@ -41,6 +45,7 @@ const HELP = `Codenix watches a coding agent and shows where it gets stuck.
   codenix handoff --from <file|dir> [--yes]    Review and import a handoff
   codenix resume --from <file|dir> [--yes]     Same as "handoff --from"
   codenix verify [--task id] [--json]          Run the same new test on baseline and candidate
+  codenix runner [build|status]      Build or check the isolated Docker test runner image
   codenix recovery [on|off|status] [--include path] [--yes]
                                               Control automatic recovery for the active task
   codenix wrap [--agent codex] -- <command>    Run a command with its exit status observed
@@ -86,7 +91,7 @@ async function main(argv: string[]): Promise<void> {
       const { startDaemon } = await import('@codenix/daemon')
       const port = Number(flags.port ?? DEFAULT_PORT)
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new CliError('--port must be a number from 0 to 65535.')
-      const webRoot = join(dirname(fileURLToPath(import.meta.url)), '../../web/dist')
+      const webRoot = asset(join(distDir, 'web'), join(distDir, '../../web/dist'))
       const daemon = await startDaemon({ home: dataDir(), port, webRoot }).catch((error: NodeJS.ErrnoException) => {
         throw error.code === 'EADDRINUSE' ? new CliError(`Port ${port} is in use. Choose another with --port.`, 3) : error
       })
@@ -200,6 +205,22 @@ async function main(argv: string[]): Promise<void> {
         `Report: GET /v1/verifications/${report.id}/export?format=md`,
       ]
       return print(report, lines.join('\n'))
+    }
+    case 'runner': {
+      const sub = args[0] ?? 'status'
+      if (sub === 'status') {
+        const status = await runnerStatus()
+        if (!status.ok) throw new CliError(status.reason, 3, 'runner_unavailable')
+        return print(status, `Runner image ${RUNNER_IMAGE} is ready (${status.imageId.slice(0, 12)}).`)
+      }
+      if (sub !== 'build') throw new CliError('Use "codenix runner build" or "codenix runner status".')
+      const context = asset(join(distDir, '../runner-image'), join(distDir, '../../../packages/runner/image'))
+      if (!context) throw new CliError('The runner image files are missing from this install. Reinstall codenix.', 3)
+      console.log(`Building ${RUNNER_IMAGE} from ${context}. The pinned base image is downloaded once.`)
+      const result = spawnSync('docker', ['build', '-t', RUNNER_IMAGE, context], { stdio: 'inherit', windowsHide: true })
+      if (result.error) throw new CliError('Docker was not found. Install Docker and make sure "docker" is on PATH.', 3)
+      if (result.status !== 0) throw new CliError(`Docker build failed with exit code ${result.status ?? 'unknown'}.`)
+      return print({ image: RUNNER_IMAGE, context }, `Runner image ${RUNNER_IMAGE} is ready.`)
     }
     case 'recovery': {
       const sub = args[0] ?? 'status'

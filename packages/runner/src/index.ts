@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 
-/** Tag built from packages/runner/image by `pnpm runner:image`. */
+/** Tag built from packages/runner/image by `codenix runner build` (in the repository: `pnpm runner:image`). */
 export const RUNNER_IMAGE = 'codenix-runner:0.1.0'
 const MARK_BEGIN = '@@CODENIX_RESULT_BEGIN@@'
 const MARK_END = '@@CODENIX_RESULT_END@@'
@@ -48,7 +48,7 @@ export async function runnerStatus(image = RUNNER_IMAGE, docker = 'docker'): Pro
   const engine = await exec(docker, ['version', '--format', '{{.Server.Version}}'])
   if (engine.code !== 0) return { ok: false, reason: 'Docker is not running or not installed.' }
   const found = await exec(docker, ['image', 'inspect', image, '--format', '{{.Id}}'])
-  if (found.code !== 0) return { ok: false, reason: `The runner image ${image} is missing. Run "pnpm runner:image".` }
+  if (found.code !== 0) return { ok: false, reason: `The runner image ${image} is missing. Run "codenix runner build" (in the repository: "pnpm runner:image").` }
   return { ok: true, imageId: found.stdout.trim() }
 }
 
