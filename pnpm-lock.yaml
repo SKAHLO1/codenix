@@ -23,6 +23,9 @@ importers:
       '@codenix/fixture-cart':
         specifier: workspace:*
         version: link:fixtures/cart
+      '@codenix/nexus':
+        specifier: workspace:*
+        version: link:packages/nexus
       '@codenix/runner':
         specifier: workspace:*
         version: link:packages/runner
@@ -65,6 +68,12 @@ importers:
       '@codenix/daemon':
         specifier: workspace:*
         version: link:../daemon
+      '@codenix/nexus':
+        specifier: workspace:*
+        version: link:../../packages/nexus
+      '@codenix/runner':
+        specifier: workspace:*
+        version: link:../../packages/runner
       '@codenix/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -89,6 +98,12 @@ importers:
       '@codenix/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@codenix/nexus':
+        specifier: workspace:*
+        version: link:../../packages/nexus
+      '@codenix/runner':
+        specifier: workspace:*
+        version: link:../../packages/runner
       '@codenix/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -149,6 +164,15 @@ importers:
       '@codenix/contracts':
         specifier: workspace:*
         version: link:../contracts
+
+  packages/nexus:
+    dependencies:
+      '@codenix/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@codenix/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/runner: {}
 
