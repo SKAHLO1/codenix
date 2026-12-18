@@ -73,7 +73,16 @@ it('offline', async () => { await expect(lookup('example.com')).rejects.toThrow(
     const r = await runTests({ snapshotDir: snapshot('fixed', { 'test/hang.test.ts': hang }), include: ['test/hang.test.ts'], timeoutMs: 8_000, testTimeoutMs: 60_000 })
     expect(r.status).toBe('timeout')
     expect(r.durationMs).toBeLessThan(20_000)
-    const left = execFileSync('docker', ['ps', '-a', '--filter', 'name=codenix-run-', '--format', '{{.Names}}'], { encoding: 'utf8' }).trim()
-    expect(left).toBe('')
+    // Docker removes --rm containers asynchronously; poll briefly so a neighbour's cleanup is not mistaken for ours.
+    const clean = async () => {
+      const deadline = Date.now() + 15_000
+      while (Date.now() < deadline) {
+        const left = execFileSync('docker', ['ps', '-a', '--filter', 'name=codenix-run-', '--format', '{{.Names}}'], { encoding: 'utf8' }).trim()
+        if (!left) return true
+        await new Promise((resolve) => setTimeout(resolve, 500))
+      }
+      return false
+    }
+    expect(await clean()).toBe(true)
   }, 40_000)
 })

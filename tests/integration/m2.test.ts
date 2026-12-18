@@ -223,8 +223,8 @@ describe('T02 repeated failure detection', () => {
     await fail('t2')
     await fail('t3')
     const incident = (await incidents(task))[0]!
-    // Not built yet: suggestions and sending say so.
-    expect((await call('POST', `/v1/incidents/${incident.id}/actions`, { action: 'suggest' })).status).toBe(503)
+    // A suggestion comes from the labeled fixture provider when no model key is set (F03).
+    expect((await call('POST', `/v1/incidents/${incident.id}/actions`, { action: 'suggest' })).status).toBe(201)
 
     const dismissed = await call<Incident>('POST', `/v1/incidents/${incident.id}/actions`, { action: 'dismiss' })
     expect(dismissed.body).toMatchObject({ status: 'dismissed', muted: false })
