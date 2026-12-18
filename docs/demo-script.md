@@ -180,6 +180,10 @@ codenix verify --repo C:\Users\USER\codenix-demo\cart
 # 7. Staleness: edit a file in scope, refresh the Verification page
 Add-Content C:\Users\USER\codenix-demo\cart\src\cart.ts "`n// edited after verification"
 
+# 7b. Switch agents in one command (zero model calls)
+codenix switch claude --repo C:\Users\USER\codenix-demo\cart --yes
+# start a fresh Claude Code session in the repo; the brief is injected at session start
+
 # 8. Recovery controls
 codenix recovery status --repo C:\Users\USER\codenix-demo\cart
 codenix recovery on --include src --repo C:\Users\USER\codenix-demo\cart --yes

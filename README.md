@@ -12,7 +12,7 @@ Coding agents get stuck in loops: the same command fails, the agent retries, the
 
 - **Detect** — three identical failures within 120 seconds on unchanged files open one incident instead of flooding the stream.
 - **Suggest** — a model call (Fireworks Nexus `auto`, or a clearly labeled local fixture when no key is set) proposes a hypothesis and next action that must cite real evidence, a real criterion and in-scope paths. Invalid answers are rejected locally.
-- **Preserve** — checkpoints capture the task, criteria, scope and file state at start, incident, pre-intervention, handoff and verification; handoff bundles move a task between agents with a digest, drift check and untrusted-text sanitization.
+- **Preserve** — checkpoints capture the task, criteria, scope and file state at start, incident, pre-intervention, handoff and verification; handoff bundles move a task between agents with a digest, drift check and untrusted-text sanitization. Switching agents is one command and spends no model tokens: the brief is built from stored facts by the daemon, not written by an agent.
 - **Verify** — Codenix generates a declarative test vector per criterion, renders one frozen Vitest file, and runs the same bytes against an immutable baseline and the current candidate in a pinned offline container. The verdict is `verified` only when every criterion fails on the baseline and passes on the candidate and the existing suite is clean.
 - **Recover, with limits** — assisted by default. In automatic mode (opt-in per task with a confirmed file scope) Codenix sends at most one corrective instruction per incident, two per task, within 120 seconds, claimed inside the Stop event's transaction so a crash or duplicate callback can never deliver twice.
 
@@ -89,6 +89,24 @@ codenix disconnect claude --repo ../my-app
 
 `connect` only edits the agent's project-local configuration (`.claude/settings.local.json` or `.codex/hooks.json`), writes a backup first, and `disconnect` removes only Codenix entries. For Codex, trust the project and review the hooks with `/hooks`.
 
+## Switching agents
+
+When you want to continue a task in the other agent — for example Claude Code credits ran out and you are moving to Codex — run one command:
+
+```sh
+codenix switch codex --repo ../my-app        # asks once; add --yes when scripting
+```
+
+`switch` creates a fresh handoff checkpoint, builds the deterministic brief from stored facts (**no model call**, so no agent tokens are spent writing a handoff), archives the current writer, reopens the task in assisted mode and binds the brief to the next session of the target agent. It also writes `handoff.json` and `handoff.md` to `./handoff` as a backup.
+
+When the target agent starts in that checkout:
+
+- **Claude Code** receives the brief as startup context on its `SessionStart` hook (`hookSpecificOutput.additionalContext`), so the new session knows the objective, criteria, failed attempts and drift immediately.
+- **Codex CLI** shows the brief as a visible "Resumed from handoff checkpoint #N" start event and on the Handoff page; startup-context injection is disabled until Codex's SessionStart output contract is verified.
+- In both cases a later `/compact` or `/clear` start of the same Claude session redelivers the brief, and the brief never includes file contents, secrets or home paths.
+
+Cross-machine transfer still uses the files: `codenix handoff --to codex --out ./handoff`, then `codenix handoff --from ./handoff --yes` (or `codenix resume --from ...`) after review on the receiving machine.
+
 ## Commands
 
 ```text
@@ -103,6 +121,8 @@ codenix close [task]                 Close a task
 codenix checkpoint [--task id]       Save a checkpoint now
 codenix handoff --to <claude|codex> [--out ./handoff]
 codenix handoff --from <file|dir> [--yes]
+codenix switch <claude|codex> [--task id] [--out ./handoff] [--yes]
+                                     Export, bind and deliver the brief at the next session start
 codenix verify [--task id] [--json]  Run the same new test on baseline and candidate
 codenix runner [build|status]        Build or check the isolated Docker test runner image
 codenix recovery [on|off|status] [--include path] [--yes]
@@ -153,7 +173,7 @@ Observed on Windows 11 with Node 22.17.0, pnpm 10.32.1, Claude Code 2.1.x, Codex
 ## Development
 
 ```sh
-pnpm check            # lint, typecheck, 137 unit tests, build, 50 integration tests (real daemon, bridge, CLI, Docker runner)
+pnpm check            # lint, typecheck, 140 unit tests, build, 56 integration tests (real daemon, bridge, CLI, Docker runner)
 pnpm runner:image     # build codenix-runner:0.1.0 from packages/runner/image
 pnpm measure          # hook and live-stream latency
 pnpm package          # build and pack the installable codenix package into pack/

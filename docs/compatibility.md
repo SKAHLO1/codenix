@@ -13,6 +13,8 @@ Observed on Windows 11 Pro for Workstations (10.0.26300) with Git 2.50.0, Node.j
 
 **Stop continuation.** A hook that returns `{"decision":"block","reason":"…"}` while `stop_hook_active` is false makes Claude take one more turn. The next Stop arrives with `stop_hook_active: true`; the bridge stays silent and the session ends normally. What happens when a recommendation is not ready in time has not been tested.
 
+**Startup context.** `codenix switch claude` binds the handoff brief to the next session, and the SessionStart hook returns `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"…"}}` per the documented hook contract. The response shape and the 60,000-character clamp are unit-tested and the delivery path is integration-tested through the real bridge; a live Claude Code session confirming the context reaches the model has not been recorded yet.
+
 ## Codex CLI
 
 - Shell results carry no exit status: `tool_name` is `Bash` and `tool_response` is the output text only. Codenix records these as `unknown` and never infers failure from output. Use `codenix wrap --agent codex -- <command>` to capture the real exit status.
@@ -22,6 +24,7 @@ Observed on Windows 11 Pro for Workstations (10.0.26300) with Git 2.50.0, Node.j
 - On Windows, Codex runs shell commands through `powershell.exe -Command`, and the exit code in its own event stream is unreliable.
 - Project hooks (`.codex/hooks.json`) require a trusted project. Trust the folder (`codex exec --trust` or open it in Codex) and review the hooks with `/hooks`.
 - Codex Stop continuation has not been verified, so the adapter reports the capability as false and no instruction is sent to Codex.
+- Codex startup context is not enabled: whether Codex CLI 0.179 reads SessionStart stdout JSON is unverified, so a switched brief arrives as the visible start event and on the Handoff page. The hook contract can be enabled in `packages/adapters/src/codex.ts` once observed on a live session.
 
 ## Isolated test runner
 
