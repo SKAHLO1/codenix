@@ -65,12 +65,14 @@ export const CreateTask = z.object({
   criteria: z.array(z.string().trim().min(3).max(500)).min(1).max(20),
   base: z.string().trim().min(1).max(200).default('HEAD'),
   scope: z.array(z.string().trim().min(1).max(500)).max(100).default([]),
-  // Automatic recovery is F08. It is rejected until the recovery controller exists.
+  // Recovery starts assisted. Automatic mode is enabled per task after a scope review (F08).
   mode: z.literal('assisted').default('assisted'),
 })
 export const BindSession = z.object({ pendingId: z.uuid(), taskId: z.uuid() })
 
 export type Workspace = { id: string; root: string; name: string; repoId: string; createdAt: string }
+export const RECOVERY_MODES = ['assisted', 'automatic'] as const
+export type RecoveryMode = (typeof RECOVERY_MODES)[number]
 export type Task = {
   id: string
   workspaceId: string
@@ -80,7 +82,9 @@ export type Task = {
   baseSha: string
   branch: string | null
   scope: string[]
-  mode: 'assisted'
+  mode: RecoveryMode
+  /** Incremented every time the recovery policy changes, so stale instructions can be refused. */
+  policyVersion: number
   replay: boolean
   status: 'active' | 'closed'
   createdAt: string
@@ -338,4 +342,162 @@ export const HandoffBundleSchema = z.object({
   drift: z.object({ drift: z.boolean(), entries: z.array(DriftEntrySchema).max(20_000) }),
   brief: z.string().max(64 * 1024),
   digest: Sha256,
+})
+
+// Suggestions (F03)
+
+export const SUGGESTION_SOURCES = ['fixture', 'fireworks'] as const
+export type SuggestionSource = (typeof SUGGESTION_SOURCES)[number]
+
+/** A short, validated recovery idea. Always shown as a hypothesis, never as fact. */
+export const SuggestionSchema = z.object({
+  hypothesis: z.string().min(3).max(1000),
+  evidenceIds: z.array(z.uuid()).min(1).max(50),
+  nextAction: z.string().min(3).max(1000),
+  checkId: z.string().min(1).max(20),
+  affectedPaths: z.array(z.string().min(1).max(500)).max(20),
+})
+export type Suggestion = z.infer<typeof SuggestionSchema>
+
+export const SuggestionStatus = z.enum(['ready', 'delivered', 'rejected', 'expired'])
+export type SuggestionStatus = z.infer<typeof SuggestionStatus>
+
+export type SuggestionRecord = {
+  id: string
+  taskId: string
+  incidentId: string
+  source: SuggestionSource
+  /** Digest of the approved input (incident facts + prompt version). Cached per digest. */
+  inputDigest: string
+  payload: Suggestion
+  status: SuggestionStatus
+  note: string | null
+  createdAt: string
+}
+
+// Verification (F06, F07)
+
+/** Declarative test vector. Data only: the Vitest template is owned by Codenix. */
+export const TestVectorSchema = z.object({
+  criterionId: z.string().min(1).max(20),
+  module: z.string().regex(/^[\w./-]+\.ts$/).max(200),
+  /** Optional setup call whose result becomes the first argument of the operation. */
+  input: z
+    .object({
+      op: z.string().regex(/^[A-Za-z_$][\w$]*$/).max(80),
+      args: z.array(z.unknown()).max(20),
+    })
+    .optional(),
+  op: z.string().regex(/^[A-Za-z_$][\w$]*$/).max(80),
+  args: z.array(z.unknown()).max(20),
+  expect: z.object({
+    field: z.string().regex(/^[A-Za-z_$][\w$]*$/).max(80),
+    value: z.unknown(),
+  }),
+})
+export type TestVector = z.infer<typeof TestVectorSchema>
+
+export const RunSummarySchema = z.object({
+  status: z.enum(['passed', 'failed', 'timeout', 'error', 'unavailable']),
+  reason: z.string().max(500).optional(),
+  passed: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  durationMs: z.number().nonnegative(),
+})
+export type RunSummary = z.infer<typeof RunSummarySchema>
+
+export type CaseRun = { status: 'passed' | 'failed' | 'skipped' | 'error' | 'not-run'; failure?: string }
+export type CriterionResultStatus = 'verified' | 'unproven' | 'failed' | 'skipped' | 'error'
+export type VerificationCase = {
+  criterionId: string
+  status: CriterionResultStatus
+  before: CaseRun
+  after: CaseRun
+  reason?: string
+}
+export const VERDICTS = ['verified', 'partial', 'failed', 'inconclusive'] as const
+export type Verdict = (typeof VERDICTS)[number]
+
+export type VerificationReport = {
+  id: string
+  taskId: string
+  state: 'running' | 'done' | 'unavailable'
+  verdict: Verdict | null
+  objective: string
+  criteria: { id: string; text: string; status: CriterionResultStatus; reason?: string; before: CaseRun; after: CaseRun }[]
+  suite: { baseline: RunSummary | null; candidate: RunSummary | null; preExistingFailures: string[] }
+  snapshots: { baseSha: string; candidateDigest: string; testHash: string; imageId: string | null }
+  vectors: TestVector[]
+  testSource: string
+  limitations: string[]
+  nextAction: string
+  stale: boolean
+  staleReason: string | null
+  error: string | null
+  createdAt: string
+  finishedAt: string | null
+}
+
+// Recovery (F08)
+
+export const INTERVENTION_STATES = [
+  'checkpointed', 'suggesting', 'ready', 'issued', 'observing', 'verifying', 'verified', 'needs_review', 'cancelled', 'expired',
+] as const
+export type InterventionState = (typeof INTERVENTION_STATES)[number]
+
+/** Default limits from the PRD. They are constants, not user-tunable knobs, in this release. */
+export const RECOVERY_LIMITS = {
+  maxPerIncident: 1,
+  maxPerTask: 2,
+  deliveryTimeoutMs: 120_000,
+  maxModelCallsPerTask: 8,
+} as const
+
+export type Intervention = {
+  id: string
+  taskId: string
+  incidentId: string
+  sessionId: string
+  suggestionId: string | null
+  state: InterventionState
+  policyVersion: number
+  idempotencyKey: string
+  createdAt: string
+  updatedAt: string
+  expiresAt: string | null
+  deliveredAt: string | null
+  verificationId: string | null
+  note: string | null
+}
+
+export type RecoveryStatus = {
+  mode: RecoveryMode
+  policyVersion: number
+  limits: typeof RECOVERY_LIMITS
+  usedThisTask: number
+  active: Intervention | null
+  interventions: Intervention[]
+  provider: { name: SuggestionSource | 'none'; label: string; live: boolean }
+}
+
+export const SetRecovery = z.object({
+  mode: z.enum(RECOVERY_MODES),
+  /** Required when enabling automatic mode: the paths the developer reviewed. */
+  confirmedScope: z.array(z.string().trim().min(1).max(500)).max(100).default([]),
+})
+export const CreateVerification = z.object({
+  /** Optional explicit vectors. When omitted, vectors are generated from the criteria. */
+  vectors: z.array(TestVectorSchema).max(20).optional(),
+  /** When set, a recovery intervention waits for this verification. */
+  interventionId: z.uuid().optional(),
+})
+export const SuggestionAction = z.object({ action: z.enum(['suggest', 'dismiss', 'send']) })
+export const WrapResult = z.object({
+  agent: HostAgent.default('codex'),
+  cwd: z.string().min(1).max(4096),
+  command: z.string().min(1).max(2000),
+  exitCode: z.number().int().nullable(),
+  output: z.string().max(64 * 1024).default(''),
 })
