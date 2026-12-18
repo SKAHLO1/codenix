@@ -1,0 +1,205 @@
+[
+  {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "C:\\Users\\dev\\.claude\\projects\\demo\\session.jsonl",
+    "cwd": "C:\\work\\demo",
+    "hook_event_name": "SessionStart",
+    "source": "startup"
+  },
+  {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "C:\\Users\\dev\\.claude\\projects\\demo\\session.jsonl",
+    "cwd": "C:\\work\\demo",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "echo ok",
+      "description": "Print ok"
+    },
+    "tool_use_id": "toolu_01JXVo4zxDNY4PdizrdcoSPY"
+  },
+  {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "C:\\Users\\dev\\.claude\\projects\\demo\\session.jsonl",
+    "cwd": "C:\\work\\demo",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "echo ok",
+      "description": "Print ok"
+    },
+    "tool_response": {
+      "stdout": "ok",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": false
+    },
+    "tool_use_id": "toolu_01JXVo4zxDNY4PdizrdcoSPY",
+    "duration_ms": 1057
+  },
+  {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "C:\\Users\\dev\\.claude\\projects\\demo\\session.jsonl",
+    "cwd": "C:\\work\\demo",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "node fail.cjs",
+      "description": "Run fail.cjs with node"
+    },
+    "tool_use_id": "toolu_01V9WiSLgRf3WY33ohT2ihJS"
+  },
+  {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "C:\\Users\\dev\\.claude\\projects\\demo\\session.jsonl",
+    "cwd": "C:\\work\\demo",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PostToolUseFailure",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "node fail.cjs",
+      "description": "Run fail.cjs with node"
+    },
+    "tool_use_id": "toolu_01V9WiSLgRf3WY33ohT2ihJS",
+    "error": "Exit code 1\nAssertionError: expected 1 to be 0",
+    "is_interrupt": false,
+    "duration_ms": 190
+  },
+  {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "C:\\Users\\dev\\.claude\\projects\\demo\\session.jsonl",
+    "cwd": "C:\\work\\demo",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Read",
+    "tool_input": {
+      "file_path": "C:\\work\\demo\\a.txt"
+    },
+    "tool_use_id": "toolu_0195j27GnBWBUBzigtDStEdn"
+  },
+  {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "C:\\Users\\dev\\.claude\\projects\\demo\\session.jsonl",
+    "cwd": "C:\\work\\demo",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Read",
+    "tool_input": {
+      "file_path": "C:\\work\\demo\\a.txt"
+    },
+    "tool_response": {
+      "type": "text",
+      "file": {
+        "filePath": "C:\\work\\demo\\a.txt",
+        "content": "hello\n",
+        "numLines": 2,
+        "startLine": 1,
+        "totalLines": 2
+      }
+    },
+    "tool_use_id": "toolu_0195j27GnBWBUBzigtDStEdn",
+    "duration_ms": 41
+  },
+  {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "C:\\Users\\dev\\.claude\\projects\\demo\\session.jsonl",
+    "cwd": "C:\\work\\demo",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Edit",
+    "tool_input": {
+      "file_path": "C:\\work\\demo\\a.txt",
+      "old_string": "hello",
+      "new_string": "goodbye",
+      "replace_all": false
+    },
+    "tool_use_id": "toolu_01CvuSbrBTd9Ev7EEG9Gqb7b"
+  },
+  {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "C:\\Users\\dev\\.claude\\projects\\demo\\session.jsonl",
+    "cwd": "C:\\work\\demo",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Edit",
+    "tool_input": {
+      "file_path": "C:\\work\\demo\\a.txt",
+      "old_string": "hello",
+      "new_string": "goodbye",
+      "replace_all": false
+    },
+    "tool_response": {
+      "filePath": "C:\\work\\demo\\a.txt",
+      "oldString": "hello",
+      "newString": "goodbye",
+      "originalFile": "hello\n",
+      "structuredPatch": [
+        {
+          "oldStart": 1,
+          "oldLines": 1,
+          "newStart": 1,
+          "newLines": 1,
+          "lines": [
+            "-hello",
+            "+goodbye"
+          ]
+        }
+      ],
+      "userModified": false,
+      "replaceAll": false
+    },
+    "tool_use_id": "toolu_01CvuSbrBTd9Ev7EEG9Gqb7b",
+    "duration_ms": 34
+  },
+  {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "C:\\Users\\dev\\.claude\\projects\\demo\\session.jsonl",
+    "cwd": "C:\\work\\demo",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "last_assistant_message": "Step 1 printed `ok`. Step 2 failed: `node fail.cjs` exited with code 1 and `AssertionError: expected 1 to be 0`. I didn't retry it. Step 3 worked: `a.txt` now reads `goodbye` instead of `hello`.\n\nDone.",
+    "background_tasks": [],
+    "session_crons": []
+  }
+]
