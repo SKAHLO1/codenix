@@ -418,7 +418,7 @@ export function Handoff({ detail }: { detail: TaskDetail }) {
           <button onClick={doPreview} disabled={busy || task.replay}>Preview</button>
           <button className="primary" onClick={doExport} disabled={busy || task.replay}>Export JSON and Markdown</button>
         </div>
-        <p className="small muted">Or from a terminal: <code>codenix handoff --to {to} --out ./handoff</code></p>
+        <p className="small muted">Or from a terminal: <code>codenix switch {to}</code> exports and binds in one step, or <code>codenix handoff --to {to} --out ./handoff</code> exports files only.</p>
       </section>
       {preview && (
         <section className="box pad stack tight">
@@ -466,6 +466,9 @@ export function Handoff({ detail }: { detail: TaskDetail }) {
                     <span className="small muted">checkpoint #{h.checkpointSeq} · {clock(h.createdAt)}</span>
                   </div>
                   {h.drift && <span className="tag modified">files differed</span>}
+                  {h.deliveredAt && <span className="tag added">injected at session start</span>}
+                  {h.status === 'consumed' && !h.deliveredAt && <span className="tag">visible start event</span>}
+                  {h.status === 'reviewed' && h.boundSessionId && !h.deliveredAt && <span className="tag">bound, awaiting session start</span>}
                 </div>
                 <details>
                   <summary className="small">Show brief</summary>
