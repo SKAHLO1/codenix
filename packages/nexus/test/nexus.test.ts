@@ -146,6 +146,25 @@ describe('Fireworks provider (model auto) with a local stand-in', () => {
     const recycled = await fakeProvider(() => chat(JSON.stringify({ ...valid, checkId: 'c9' })))
     expect(await recycled.provider.suggest(facts())).toMatchObject({ ok: false, code: 'invalid_response' })
   })
+  it('reads content parts and reasoning-model replies instead of failing on null content', async () => {
+    const parts = await fakeProvider(() => ({
+      body: JSON.stringify({ choices: [{ message: { content: [{ type: 'text', text: JSON.stringify(valid) }] }, finish_reason: 'stop' }] }),
+    }))
+    expect(await parts.provider.suggest(facts())).toMatchObject({ ok: true })
+
+    const reasoning = await fakeProvider(() => ({
+      body: JSON.stringify({ choices: [{ message: { content: null, reasoning_content: JSON.stringify(valid) }, finish_reason: 'stop' }] }),
+    }))
+    expect(await reasoning.provider.suggest(facts())).toMatchObject({ ok: true })
+  })
+  it('names the finish reason when a reply has no content at all', async () => {
+    const empty = await fakeProvider(() => ({
+      body: JSON.stringify({ choices: [{ message: { content: null }, finish_reason: 'length' }] }),
+    }))
+    const out = await empty.provider.suggest(facts())
+    expect(out).toMatchObject({ ok: false, code: 'provider_error' })
+    if (!out.ok) expect(out.message).toContain('finish_reason: length')
+  })
   it('times out after the deadline, retries once, and counts both attempts', async () => {
     const { provider, attempts } = await fakeProvider(() => 'hang', { timeoutMs: 150 })
     const out = await provider.suggest(facts())

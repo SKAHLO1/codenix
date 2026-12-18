@@ -6,6 +6,8 @@ import { extractJson, inputDigest, MAX_MODEL_CALLS_PER_TASK, PROMPT_VERSION, val
 export const FIREWORKS_BASE_URL = 'https://api.fireworks.ai/inference/v1'
 export const FIREWORKS_MODEL = 'auto'
 export const REQUEST_DEADLINE_MS = 15_000
+/** Room for a reasoning model's thinking plus the short JSON answer; 400 was often spent before any content. */
+export const MAX_TOKENS = 1600
 
 export type FireworksOptions = {
   /** Server-only key. Read from the environment by the caller, never from the browser. */
@@ -19,7 +21,22 @@ export type FireworksOptions = {
   remainingCalls?: () => number
 }
 
-type ChatResponse = { choices?: { message?: { content?: unknown } }[]; error?: { message?: string } }
+type ChatMessage = { content?: unknown; reasoning_content?: unknown }
+type ChatResponse = { choices?: { message?: ChatMessage; finish_reason?: string }[]; error?: { message?: string } }
+
+/** Text of a reply: string content, content parts, or (for reasoning models) the reasoning text. */
+function messageText(message: ChatMessage | undefined): string | null {
+  const { content, reasoning_content: reasoning } = message ?? {}
+  if (typeof content === 'string' && content.trim()) return content
+  if (Array.isArray(content)) {
+    const joined = content
+      .map((part) => (typeof part === 'string' ? part : typeof part === 'object' && part !== null && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : ''))
+      .join('')
+    if (joined.trim()) return joined
+  }
+  if (typeof reasoning === 'string' && reasoning.trim()) return reasoning
+  return null
+}
 
 const SYSTEM = [
   'You help a developer whose coding agent is stuck in a loop.',
@@ -94,9 +111,12 @@ export class FireworksProvider implements SuggestionProvider, CaseProvider {
     }
     const system = [
       'Write one declarative test vector as JSON and nothing else.',
-      'Shape: {"criterionId": string, "module": string, "op": string, "args": unknown[], "expect": {"field": string, "value": unknown}}',
+      'Shape: {"criterionId": string, "module": string, "input": {"op": string, "args": unknown[]}, "op": string, "args": unknown[], "expect": {"field": string, "value": unknown}}',
+      'input is optional. When the module exports a factory or builder, use it as input (its result becomes the first argument of op) and pass only the remaining arguments in args. Omit input entirely when unused; never send null.',
       'op must be one of the exported function names given; module must be the module path given.',
-      'args are plain JSON values passed to op. expect.field is a property of the return value. No code, no shell.',
+      'Do not invent object literals with guessed field names. Build inputs through the exported functions so the real shape is used.',
+      'expect.field must be a property name the returned value actually has.',
+      'args are plain JSON values. No code, no shell.',
       `Prompt version ${PROMPT_VERSION}.`,
     ].join(' ')
     const user = redact(canonicalJson({ criterion: { id: criterion.id, text: criterion.text }, module: api.module, exports: api.exports }))
@@ -122,7 +142,7 @@ export class FireworksProvider implements SuggestionProvider, CaseProvider {
         const res = await fetch(`${this.baseUrl}/chat/completions`, {
           method: 'POST',
           headers: { authorization: `Bearer ${this.options.apiKey}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ model: this.model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 400, temperature: 0 }),
+          body: JSON.stringify({ model: this.model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: MAX_TOKENS, temperature: 0 }),
           signal: combined,
         })
         if (res.status === 429 || res.status >= 500) {
@@ -131,8 +151,12 @@ export class FireworksProvider implements SuggestionProvider, CaseProvider {
         }
         const body = (await res.json().catch(() => null)) as ChatResponse | null
         if (!res.ok) return { ok: false, code: 'provider_error', message: body?.error?.message?.slice(0, 200) ?? `The provider answered ${res.status}.` }
-        const text = body?.choices?.[0]?.message?.content
-        if (typeof text !== 'string') return { ok: false, code: 'provider_error', message: 'The provider returned no message content.' }
+        const choice = body?.choices?.[0]
+        const text = messageText(choice?.message)
+        if (text === null) {
+          const finish = choice?.finish_reason ? ` (finish_reason: ${choice.finish_reason})` : ''
+          return { ok: false, code: 'provider_error', message: `The provider returned no message content${finish}.` }
+        }
         return { ok: true, text }
       } catch {
         if (signal?.aborted) return { ok: false, code: 'provider_error', message: 'The request was cancelled.' }
