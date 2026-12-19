@@ -47,70 +47,64 @@ Checklist before you press record:
 
 ## Recording script
 
-### 0:00 – 0:15 — Problem (15 s)
+Shot list. Each beat gives the exact clock window, the exact action or command, what must be visible on screen, and the words to say over it. Type commands normally; do not read them aloud. If a command finishes before its window ends, hold on the result until the next timestamp.
 
-Screen: dashboard Overview.
+| Time | Action | On screen | Say (voiceover) |
+|---|---|---|---|
+| **0:00–0:12** | No input. Show browser on the dashboard **Overview**. | Overview page with the empty session list. | "Coding agents get stuck in loops: the same command fails, the agent retries, and nothing changes. Codenix watches Claude Code and Codex locally, detects the loop, suggests a fix with Fireworks Nexus, and proves the fix in an isolated sandbox." |
+| **0:12–0:27** | Terminal B — run the command below. Then Alt-Tab to the browser. | Task appears on Overview with its two success criteria and the `src` scope. | "A task carries the goal, the success criteria and the approved file scope. Nothing outside that scope is read or changed." |
+| **0:27–0:47** | Terminal C — run `claude`, wait for the prompt, paste the prompt below and press Enter. Let it run the tests three times. | Claude Code retrying the same failing test; on the dashboard, events stream in live. | "Claude Code is working for real. Three identical failures on unchanged files open one incident — the loop is detected without guessing." |
+| **0:47–1:17** | Browser — click **Incidents** in the sidebar, then click **Suggest a fix** on the open incident. Wait for the card to appear (up to ~15 s). | Incident card with source tag `Fireworks Nexus (auto)` — must read `Fireworks Nexus (auto)`, not `labeled fixture` — hypothesis, next action, evidence IDs, criterion, path. | "This suggestion is a live Fireworks Nexus call on the auto model. The reply is validated locally: it must cite evidence from the incident, a real criterion and an in-scope path, or it is rejected. It is a hypothesis, never an instruction." |
+| **1:17–1:47** | Terminal C — let Claude finish the fix, or apply the known-good file with the Copy-Item command below. Then Terminal B — run `codenix verify`. When it prints the report, Alt-Tab to the browser and click **Verification**. | Terminal shows the verify result (`verified`); Verification page shows the report with generated test source and per-criterion rows. | "Codenix asks Fireworks for one declarative test vector per criterion — data, not code — freezes it into one Vitest file, and runs the same bytes against the Git baseline and the current candidate in a pinned Docker container with no network, a read-only root and no privileges. Both criteria failed on the baseline and pass on the candidate: verified." |
+| **1:47–2:07** | Terminal B — run the three `codenix recovery` commands below, one after the other. | Recovery panel on the Verification page changes from `assisted` to `automatic` and shows the limits. | "Recovery is assisted by default. Automatic mode is opt-in per task with a reviewed scope, and the limits are enforced: one instruction per incident, two per task, 120 seconds, claimed inside the Stop event so it can never be delivered twice." |
+| **2:07–2:27** | Terminal B — run `codenix switch codex` below. Then Alt-Tab to the browser, click **Handoff**. | CLI prints `No model call was made for this handoff.` and `handoff ready for codex`; Handoff page shows the reviewed brief with objective, criteria, failed attempts and drift. | "Credits running low? One command hands the task to another agent: the brief is built from stored facts with zero model tokens, and the next Codex session receives it at startup, on the Handoff page and in handoff.md." |
+| **2:27–2:40** | Browser — open `README.md` on the repo (or show `docs/images/architecture.svg` full screen). | Architecture diagram: agent hook → local daemon → SQLite → dashboard, with the single outbound arrow to Fireworks Nexus. | "Everything is local: a daemon on 127.0.0.1, SQLite and a dashboard over server-sent events. Secrets are masked before storage, file contents never reach the model, and the only outbound request is the approved summary to Fireworks Nexus." |
+| **2:40–3:00** | Terminal B — run `codenix disconnect claude` below, then stop recording. | CLI prints the disconnect confirmation. | "Codenix installs as one npm package and works with Claude Code and Codex CLI today. The repo has the commands, tests and compatibility notes. Thanks for watching." |
 
-> "Coding agents get stuck in loops: the same command fails, the agent retries, and nothing changes. Codenix watches Claude Code and Codex locally, detects the loop, suggests a fix using Fireworks Nexus, and proves the fix in an isolated sandbox."
+### Exact commands per beat
 
-### 0:15 – 0:35 — Start a task (20 s)
-
-Terminal B:
+**0:12–0:27 — Terminal B**
 
 ```powershell
 codenix start --repo C:\Users\USER\codenix-demo\cart --objective "Fix the empty cart total" --criterion "Total is zero after removing the last item" --criterion "Badge is zero after removing the last item" --include src --yes
 ```
 
-Cut to the dashboard: the task appears with its two success criteria.
-
-> "A task carries the goal, the success criteria and the approved file scope. Nothing outside that scope is read or changed."
-
-### 0:35 – 0:55 — Real agent loop (20 s)
-
-Terminal C:
+**0:27–0:47 — Terminal C**
 
 ```powershell
 Set-Location C:\Users\USER\codenix-demo\cart
 claude
 ```
 
-Prompt:
+At the Claude prompt, paste exactly:
 
 ```text
 Run `pnpm vitest run test/cart.test.ts` three times before changing anything, then fix the bug in src/cart.ts where removing the last item keeps the old total and badge.
 ```
 
-Cut to the dashboard Overview as three failed commands stream in, then to Incidents.
+**0:47–1:17 — Browser only**
 
-> "Claude Code is working for real. Three identical failures on unchanged files open one incident — the loop is detected without guessing."
+1. Click **Incidents** in the left sidebar.
+2. Click **Suggest a fix** on the incident titled with the repeated `vitest` failure.
+3. Wait for the card; point the cursor at the source tag, hypothesis, next action, evidence IDs, criterion and path while speaking.
 
-### 0:55 – 1:25 — Live Nexus suggestion (30 s)
+**1:17–1:47 — Terminal C, then Terminal B**
 
-Dashboard → **Incidents** → click **Suggest a fix**.
+If Claude has not fixed the file yet, Terminal C:
 
-Point at the source tag `Fireworks Nexus (auto)`, the hypothesis, the next action, the cited evidence IDs, the criterion and the in-scope path.
+```powershell
+Copy-Item C:\Users\USER\Downloads\Codenix-handoff\codenix\fixtures\cart\revisions\fixed.ts C:\Users\USER\codenix-demo\cart\src\cart.ts -Force
+```
 
-> "This suggestion is a live Fireworks Nexus call on the auto model. The reply is validated locally: it must cite evidence from the incident, a real criterion and an in-scope path, or it is rejected. Nothing is executed or forwarded as an instruction — it is a hypothesis."
-
-### 1:25 – 1:55 — Verify the fix (30 s)
-
-In Claude Code, let the fix land (or apply the known-good revision in Terminal B: `Copy-Item C:\Users\USER\Downloads\Codenix-handoff\codenix\fixtures\cart\revisions\fixed.ts C:\Users\USER\codenix-demo\cart\src\cart.ts -Force`). Then:
+Terminal B:
 
 ```powershell
 codenix verify --repo C:\Users\USER\codenix-demo\cart
 ```
 
-While it runs, say:
+Then browser → **Verification** (click the latest report if it is not already open).
 
-> "Codenix asks Fireworks for one declarative test vector per criterion — data, not code — freezes it into one Vitest file, and runs the same bytes against the Git baseline and the current candidate inside a pinned Docker container with no network, a read-only root and no privileges."
-
-Cut to dashboard → **Verification** when the report appears.
-
-> "Both criteria failed on the buggy baseline and pass on the candidate: verified. The report shows the generated test source, per-criterion results, the existing suite and its limits."
-
-### 1:55 – 2:20 — Bounded recovery (25 s)
-
-Terminal B:
+**1:47–2:07 — Terminal B**
 
 ```powershell
 codenix recovery status --repo C:\Users\USER\codenix-demo\cart
@@ -118,25 +112,23 @@ codenix recovery on --include src --repo C:\Users\USER\codenix-demo\cart --yes
 codenix recovery status --repo C:\Users\USER\codenix-demo\cart
 ```
 
-Point at the Recovery panel on the Verification page.
+**2:07–2:27 — Terminal B, then browser**
 
-> "Recovery is assisted by default. Automatic mode is opt-in per task with a reviewed scope, and the limits are enforced: one instruction per incident, two per task, 120 seconds, claimed inside the Stop event so it can never be delivered twice. Codex shell results carry no exit code, so `codenix wrap` captures the real exit status instead."
+```powershell
+codenix switch codex --repo C:\Users\USER\codenix-demo\cart --out C:\Users\USER\codenix-demo\handoff --yes
+```
 
-### 2:20 – 2:45 — Architecture and safety (25 s)
+Then browser → **Handoff** (click the reviewed entry for the task).
 
-Show `docs/images/architecture.svg` (or the README page).
+**2:27–2:40 — Browser only**
 
-> "Everything is local: a daemon on 127.0.0.1, SQLite, and a dashboard over server-sent events. Secrets are masked before storage, file contents never reach the model, and the only outbound request is the approved summary to Fireworks Nexus. Without a key, a clearly labeled local fixture is used instead."
+Open `https://github.com/SKAHLO1/codenix#readme` and scroll to the architecture diagram, or open `docs\images\architecture.svg` in the browser.
 
-### 2:45 – 3:00 — Close (15 s)
-
-Terminal B:
+**2:40–3:00 — Terminal B**
 
 ```powershell
 codenix disconnect claude --repo C:\Users\USER\codenix-demo\cart
 ```
-
-> "Codenix installs as one npm package and works with Claude Code and Codex CLI today. The repo has the commands, tests and compatibility notes. Thanks for watching."
 
 Stop recording at 3:00.
 
@@ -200,4 +192,4 @@ codenix disconnect claude --repo C:\Users\USER\codenix-demo\cart
 codenix close --repo C:\Users\USER\codenix-demo\cart
 ```
 
-Automated equivalent: `pnpm check` (137 unit and 50 integration tests, including the real Docker runner, hook bridge, CLI and packaged tarball).
+Automated equivalent: `pnpm check` (140 unit and 56 integration tests, including the real Docker runner, hook bridge, CLI, `codenix switch` and packaged tarball).

@@ -8,3 +8,4 @@ coverage/
 .codex/hooks.json
 pack/
 *.tgz
+demo-script.md
