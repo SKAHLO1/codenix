@@ -38,13 +38,25 @@ cpSync(join(root, 'packages/runner/image'), join(out, 'runner-image'), {
   recursive: true,
   filter: (source) => !/[\\/]node_modules([\\/]|$)/.test(source),
 })
-cpSync(join(root, 'README.md'), join(out, 'README.md'))
+// npm renders this README on the package page, where repo-relative links do not resolve.
+// Point images and docs at the GitHub repository so the page shows them.
+const repo = 'https://github.com/SKAHLO1/codenix'
+const readme = readFileSync(join(root, 'README.md'), 'utf8')
+  .replace(/\]\(docs\/images\/([^)]+)\)/g, `](${repo}/raw/main/docs/images/$1)`)
+  .replace(/\]\(docs\/([^)]+\.md)\)/g, `](${repo}/blob/main/docs/$1)`)
+writeFileSync(join(out, 'README.md'), readme)
+cpSync(join(root, 'LICENSE'), join(out, 'LICENSE'))
 chmodSync(join(out, 'dist/codenix.mjs'), 0o755)
 
 const manifest = {
   name: 'codenix',
   version: rootPkg.version,
-  description: 'Watch a coding agent while it works and show where it gets stuck.',
+  description: 'Watch a coding agent while it works, catch repeated failures, suggest a validated next step, and hand the task over to another agent in one command.',
+  keywords: ['coding-agents', 'claude-code', 'codex', 'cli', 'handoff', 'developer-tools', 'ai-agents', 'observability', 'fireworks'],
+  homepage: `${repo}#readme`,
+  repository: { type: 'git', url: `git+${repo}.git` },
+  bugs: { url: `${repo}/issues` },
+  license: 'MIT',
   type: 'module',
   bin: { codenix: 'dist/codenix.mjs' },
   files: ['dist', 'runner-image', 'README.md'],
