@@ -70,6 +70,10 @@ it('offline', async () => { await expect(lookup('example.com')).rejects.toThrow(
 
   it('kills a run that exceeds its time limit and leaves no container behind', async () => {
     const hang = "import { it } from 'vitest'\nit('hangs', () => { for (;;) {} })\n"
+    // Suites run in parallel workers, so only containers this run created count against it.
+    const running = () =>
+      execFileSync('docker', ['ps', '-a', '--filter', 'name=codenix-run-', '--format', '{{.Names}}'], { encoding: 'utf8' }).trim().split(/\r?\n/).filter(Boolean)
+    const before = new Set(running())
     const r = await runTests({ snapshotDir: snapshot('fixed', { 'test/hang.test.ts': hang }), include: ['test/hang.test.ts'], timeoutMs: 8_000, testTimeoutMs: 60_000 })
     expect(r.status).toBe('timeout')
     expect(r.durationMs).toBeLessThan(20_000)
@@ -77,8 +81,7 @@ it('offline', async () => { await expect(lookup('example.com')).rejects.toThrow(
     const clean = async () => {
       const deadline = Date.now() + 15_000
       while (Date.now() < deadline) {
-        const left = execFileSync('docker', ['ps', '-a', '--filter', 'name=codenix-run-', '--format', '{{.Names}}'], { encoding: 'utf8' }).trim()
-        if (!left) return true
+        if (running().every((name) => before.has(name))) return true
         await new Promise((resolve) => setTimeout(resolve, 500))
       }
       return false
