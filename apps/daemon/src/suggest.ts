@@ -3,6 +3,10 @@ import type { Incident, SuggestionRecord } from '@codenix/contracts'
 import { MAX_MODEL_CALLS_PER_TASK, type CaseProvider, type IncidentFacts, type SuggestionProvider, inputDigest } from '@codenix/nexus'
 import type { Store } from '@codenix/storage'
 import { HttpError } from './errors'
+import { manifestFiles } from './git'
+
+/** File names offered to the model when the failing command names none itself. */
+const MAX_SCOPE_PATHS = 20
 
 export type ProviderChoice = { provider: SuggestionProvider & CaseProvider; live: boolean }
 
@@ -22,6 +26,9 @@ export class Suggestions {
   factsOf(incident: Incident): IncidentFacts {
     const task = this.store.task(incident.taskId)
     if (!task) throw new HttpError(404, 'not_found', 'That task was not found.')
+    // A failing test command usually names no file, and the model may only cite paths it was given.
+    const workspace = this.store.workspace(task.workspaceId)
+    const scoped = workspace && task.scope.length && !task.replay ? manifestFiles(workspace.root, task.scope).slice(0, MAX_SCOPE_PATHS) : []
     return {
       incident: {
         id: incident.id,
@@ -30,7 +37,7 @@ export class Suggestions {
         digest: incident.digest,
         count: incident.count,
         evidenceIds: incident.evidenceIds,
-        paths: incident.paths,
+        paths: incident.paths.length ? incident.paths : scoped,
         confidence: incident.confidence,
       },
       objective: task.objective,
