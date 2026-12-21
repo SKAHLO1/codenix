@@ -61,7 +61,7 @@ export function computeVerdict(input: VerdictInput): VerdictResult {
 
   const allVerified = verified.length === cases.length && cases.length > 0
   if (allVerified && !skipped.length) {
-    return { verdict: 'verified', limitations, nextAction: 'All listed criteria passed the same test on both versions. Review the report, then close or extend the task.' }
+    return { verdict: 'verified', limitations, nextAction: 'Every listed criterion failed on the baseline and passed on the candidate, with the same test. Review the report, then close or extend the task.' }
   }
   if (verified.length) return { verdict: 'partial', limitations, nextAction: `Confirm the remaining criteria, starting with ${(unproven[0] ?? skipped[0])?.criterionId ?? 'the next one'}.` }
   return {
