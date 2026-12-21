@@ -158,7 +158,7 @@ Codex shell results carry no exit status, so Codenix never guesses failure from 
 
 ## Privacy and safety
 
-- The service listens on `127.0.0.1` only and requires a one-time sign-in code or a local bearer token; Host/Origin checks and CSRF protection apply.
+- The service listens on `127.0.0.1` only and requires a one-time sign-in code or a local bearer token; Host/Origin checks and CSRF protection apply. Sign-in is bound to one daemon run: restarting the daemon invalidates the browser session and the dashboard asks for a new `codenix open` code.
 - Commands, file names and up to 4 KB of command output are stored for 7 days. Text that looks like a secret is masked before saving; output is withheld when the command names a credential file.
 - File contents read or written by the agent, and your conversation, are not stored. Hook payloads that carry file contents (`Read`, `Edit`) are dropped by the bridge.
 - The only outbound request is to Fireworks Nexus (`https://api.fireworks.ai/inference/v1`, model `auto`) when `FIREWORKS_API_KEY` is set on the daemon, and it carries only the redacted approved summary. Without a key, a labeled local fixture provider is used and nothing leaves the machine.
