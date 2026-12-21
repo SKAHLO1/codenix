@@ -585,6 +585,10 @@ export class Store {
   deleteBrowserSession(tokenHash: string) {
     this.run('DELETE FROM browser_sessions WHERE token_hash = ?', tokenHash)
   }
+  /** Sign-in is bound to one daemon boot: a restarted daemon requires a fresh sign-in code. */
+  clearBrowserSessions() {
+    this.run('DELETE FROM browser_sessions')
+  }
   prune(before: string): number {
     return this.tx(() => {
       this.run('DELETE FROM browser_sessions WHERE expires_at <= ?', this.now())

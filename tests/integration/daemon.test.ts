@@ -249,6 +249,37 @@ describe('access control', () => {
     expect(await replay({ 'x-codenix-csrf': csrf })).toBe(403)
     expect(await replay({ origin: daemon.url, 'x-codenix-csrf': csrf })).toBe(201)
   })
+  it('requires a fresh sign-in code after the daemon restarts', async () => {
+    const { body } = await call<{ code: string }>('POST', '/v1/pairing')
+    const ok = await fetch(daemon.url + '/v1/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: daemon.url },
+      body: JSON.stringify(body),
+    })
+    expect(ok.status).toBe(200)
+    const cookie = ok.headers.get('set-cookie')!.split(';')[0]!
+    expect((await fetch(daemon.url + '/v1/me', { headers: { cookie } })).status).toBe(200)
+
+    await daemon.close()
+    daemon = await startDaemon({ home, port: 0 })
+
+    // The former cookie is rejected and dropped, on normal routes and on the event stream alike.
+    const rejected = await fetch(daemon.url + '/v1/me', { headers: { cookie } })
+    expect(rejected.status).toBe(401)
+    expect(rejected.headers.get('set-cookie')).toMatch(/codenix_session=;.*Max-Age=0/)
+    expect((await fetch(daemon.url + '/v1/tasks', { headers: { cookie } })).status).toBe(401)
+    expect((await fetch(`${daemon.url}/v1/tasks/${crypto.randomUUID()}/events`, { headers: { cookie } })).status).toBe(401)
+
+    const fresh = (await call<{ code: string }>('POST', '/v1/pairing')).body
+    const again = await fetch(daemon.url + '/v1/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: daemon.url },
+      body: JSON.stringify(fresh),
+    })
+    expect(again.status).toBe(200)
+    const newCookie = again.headers.get('set-cookie')!.split(';')[0]!
+    expect((await fetch(daemon.url + '/v1/me', { headers: { cookie: newCookie } })).status).toBe(200)
+  })
   it('stops accepting guesses after five wrong codes', async () => {
     const { body } = await call<{ code: string }>('POST', '/v1/pairing')
     for (let i = 0; i < 5; i++) expect((await call('POST', '/v1/session', { code: 'AAAA-AAAA' })).status).toBe(401)

@@ -60,6 +60,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
 
   const now = options.now ?? (() => new Date())
   const store = new Store(paths.db, { now })
+  // Pairing codes live in memory, so sign-in belongs to one daemon boot. Drop any former sessions
+  // now so a stale browser cookie cannot look signed in after a restart.
+  store.clearBrowserSessions()
   const streams = new Streams(store)
   const checkpoints = new Checkpoints(store, options.home, now, randomUUID)
   // Finish or discard anything a crash interrupted before serving.
@@ -220,7 +223,11 @@ function secure(app: FastifyInstance, tokens: { api: string; bridge: string }, s
     else if (!bearer && browser && store.hasBrowserSession(hashToken(browser))) {
       request.principal = 'browser'
       request.browserToken = browser
-    } else throw new HttpError(401, 'unauthenticated', 'Run "codenix open" and enter the code it prints.')
+    } else {
+      // Drop a stale cookie so the browser stops presenting a session from a former daemon boot.
+      if (browser) reply.header('set-cookie', `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`)
+      throw new HttpError(401, 'unauthenticated', 'Run "codenix open" and enter the code it prints.')
+    }
 
     if ((request.principal === 'bridge') !== (route === '/v1/hooks/:adapter')) {
       throw new HttpError(403, 'forbidden', 'This credential cannot use that route.')
