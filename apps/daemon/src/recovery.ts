@@ -264,7 +264,7 @@ export class Recovery {
   /** A trusted template: criterion IDs, approved paths and concise facts. No raw log text. */
   private renderInstruction(suggestion: SuggestionRecord, task: Task): string {
     const criterion = task.criteria.find((c) => c.id === suggestion.payload.checkId)
-    const text = `Codenix recovery instruction: ${suggestion.payload.hypothesis} Suggested next action: ${suggestion.payload.nextAction} Then confirm criterion ${suggestion.payload.checkId}${criterion ? `: ${criterion.text}` : ''}. Files in scope: ${suggestion.payload.affectedPaths.join(', ')}.`
+    const text = `Codenix recovery instruction: ${suggestion.payload.hypothesis} Suggested next action: ${suggestion.payload.nextAction} Then confirm criterion ${suggestion.payload.checkId}${criterion ? `: ${criterion.text}` : ''}.${suggestion.payload.affectedPaths.length ? ` Files in scope: ${suggestion.payload.affectedPaths.join(', ')}.` : ''}`
     return text.length > 900 ? text.slice(0, 899) + '…' : text
   }
 
