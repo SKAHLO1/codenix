@@ -3,7 +3,7 @@ import { SuggestionSchema } from '@codenix/contracts'
 import { canonicalJson, sha256Hex } from '@codenix/core'
 
 /** Bump when the prompt or the validation rules change, so caches do not serve stale advice. */
-export const PROMPT_VERSION = 'v1'
+export const PROMPT_VERSION = 'v2'
 /** Default budget from the plan: at most 8 model calls per task, retries counted. */
 export const MAX_MODEL_CALLS_PER_TASK = 8
 
@@ -60,7 +60,8 @@ export function validateSuggestion(raw: unknown, facts: IncidentFacts): { ok: tr
       return { ok: false, message: `The suggestion names a path outside the approved scope: "${path}".` }
     }
   }
-  if (!s.affectedPaths.length) return { ok: false, message: 'The suggestion named no affected path.' }
+  // With no known paths, naming none is the honest answer.
+  if (!s.affectedPaths.length && facts.incident.paths.length) return { ok: false, message: 'The suggestion named no affected path.' }
   return { ok: true, suggestion: s }
 }
 
