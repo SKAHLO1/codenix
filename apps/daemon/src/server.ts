@@ -38,7 +38,7 @@ import { Streams } from './sse'
 import { Suggestions } from './suggest'
 import { Verifications } from './verify'
 
-export const VERSION = '0.1.0'
+export const VERSION = '0.1.1'
 const RETENTION_DAYS = 7
 const COOKIE = 'codenix_session'
 
@@ -249,7 +249,7 @@ function secure(app: FastifyInstance, tokens: { api: string; bridge: string }, s
       status = 422
       code = 'invalid_input'
       message = error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ')
-    } else if (status >= 500) {
+    } else if (status >= 500 && !(known instanceof HttpError)) {
       code = 'internal_error'
       message = 'Codenix hit an unexpected error. Details are in the daemon output.'
       console.error(`[${request.id}]`, known.stack)
