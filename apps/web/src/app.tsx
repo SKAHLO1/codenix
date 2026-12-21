@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { Session, Task, TaskDetail } from '@codenix/contracts'
 import { AGENT_NAMES, Feed } from './activity'
-import { api, RequestError, restoreSession, signIn, useTask, type Connection } from './api'
+import { api, checkSession, RequestError, signIn, useTask, type Connection } from './api'
 import { Icon, type IconName } from './icons'
 import { Checkpoints, Handoff, Incidents } from './insight'
 import { Agents, Settings } from './pages'
@@ -22,13 +22,36 @@ const IDLE_MS = 60_000
 
 export function App() {
   const [auth, setAuth] = useState<'checking' | 'in' | 'out' | 'offline'>('checking')
+  const [restarted, setRestarted] = useState(false)
   const check = useCallback(() => {
-    restoreSession().then(
-      () => setAuth('in'),
-      (e) => setAuth(e instanceof RequestError && e.status === 0 ? 'offline' : 'out'),
-    )
+    void checkSession().then((state) => {
+      if (state === 'in') setAuth('in')
+      else setAuth(state === 'offline' ? 'offline' : 'out')
+    })
+  }, [])
+  const signedOut = useCallback(() => {
+    setRestarted(true)
+    setAuth('out')
   }, [])
   useEffect(check, [check])
+  // A daemon restart or a long sleep can invalidate the session while this tab stays open.
+  useEffect(() => {
+    const recheck = () => {
+      if (document.visibilityState === 'hidden') return
+      void checkSession().then((state) => {
+        if (state === 'in') setAuth('in')
+        else if (state === 'out') signedOut()
+      })
+    }
+    addEventListener('focus', recheck)
+    addEventListener('online', recheck)
+    document.addEventListener('visibilitychange', recheck)
+    return () => {
+      removeEventListener('focus', recheck)
+      removeEventListener('online', recheck)
+      document.removeEventListener('visibilitychange', recheck)
+    }
+  }, [signedOut])
   if (auth === 'checking') return null
   if (auth === 'offline') {
     return (
@@ -41,10 +64,10 @@ export function App() {
       </div>
     )
   }
-  return auth === 'in' ? <Dashboard onSignedOut={() => setAuth('out')} /> : <SignIn onDone={() => setAuth('in')} />
+  return auth === 'in' ? <Dashboard onSignedOut={signedOut} /> : <SignIn restarted={restarted} onDone={() => { setRestarted(false); setAuth('in') }} />
 }
 
-function SignIn({ onDone }: { onDone: () => void }) {
+function SignIn({ restarted, onDone }: { restarted: boolean; onDone: () => void }) {
   const [error, setError] = useState('')
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -54,6 +77,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
     <div className="gate">
       <form className="box" onSubmit={submit}>
         <h1>Sign in to Codenix</h1>
+        {restarted && <p className="muted" role="status">The daemon restarted or the session expired. Run <code>codenix open</code> for a new code.</p>}
         <label htmlFor="code">Run <code>codenix open</code> in a terminal and enter the code it prints.</label>
         <input id="code" name="code" required autoFocus autoComplete="off" spellCheck={false} maxLength={12} aria-describedby="code-error" />
         <p id="code-error" className="error" role="alert">{error}</p>
@@ -114,7 +138,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
     return () => clearInterval(poll)
   }, [tasks, refresh])
 
-  const { detail, events, hasMore, connection, loadEarlier } = useTask(taskId, sessionId, () => void refresh())
+  const { detail, events, hasMore, connection, loadEarlier } = useTask(taskId, sessionId, () => void refresh(), onSignedOut)
   const act = (work: Promise<unknown>) => work.then(() => setError(''), (e: Error) => setError(e.message))
   const playSample = () =>
     act(api<{ taskId: string }>('POST', '/v1/replays', {}).then(({ taskId }) => refresh(taskId)))
@@ -139,7 +163,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
             </div>
           ))}
         </nav>
-        <p className="local small muted">Everything stays on this computer.</p>
+        <p className="local small muted">Runs on this computer. See Settings for what is shared.</p>
       </aside>
       <main>
         <header className="between">

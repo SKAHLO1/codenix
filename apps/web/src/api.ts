@@ -35,6 +35,15 @@ export async function restoreSession() {
 export async function signIn(code: string) {
   csrf = (await api<{ csrf: string }>('POST', '/v1/session', { code })).csrf
 }
+/** Checks the browser session against the daemon. A new daemon boot rejects every former cookie. */
+export async function checkSession(): Promise<'in' | 'out' | 'offline'> {
+  try {
+    await restoreSession()
+    return 'in'
+  } catch (error) {
+    return error instanceof RequestError && error.status === 0 ? 'offline' : 'out'
+  }
+}
 
 export type Connection = 'connecting' | 'live' | 'disconnected'
 const PAGE = 100
@@ -46,14 +55,16 @@ const SILENCE = 35_000
  * Task state plus its activity. History loads first, then the stream continues from the
  * last sequence number. Rows are keyed by sequence, so a replayed row is never shown twice.
  */
-export function useTask(taskId: string | null, sessionId: string | null, onGone: () => void) {
+export function useTask(taskId: string | null, sessionId: string | null, onGone: () => void, onSignedOut: () => void) {
   const [detail, setDetail] = useState<TaskDetail | null>(null)
   const [events, setEvents] = useState<EventV1[]>([])
   const [hasMore, setHasMore] = useState(false)
   const [connection, setConnection] = useState<Connection>('connecting')
   const gone = useRef(onGone)
+  const signedOut = useRef(onSignedOut)
   useEffect(() => {
     gone.current = onGone
+    signedOut.current = onSignedOut
   })
 
   useEffect(() => {
@@ -71,7 +82,9 @@ export function useTask(taskId: string | null, sessionId: string | null, onGone:
 
     const failed = (error: unknown) => {
       if (stopped) return
-      if (error instanceof RequestError && (error.status === 401 || error.status === 404)) return gone.current()
+      // A rejected session (for example after the daemon restarted) must reach the sign-in screen.
+      if (error instanceof RequestError && error.status === 401) return signedOut.current()
+      if (error instanceof RequestError && error.status === 404) return gone.current()
       setConnection('disconnected')
       clearTimeout(retry)
       retry = window.setTimeout(load, 2000)
@@ -89,7 +102,15 @@ export function useTask(taskId: string | null, sessionId: string | null, onGone:
           heard = Date.now()
           if (!stopped) fn(e as MessageEvent<string>)
         })
-      on('ready', () => setConnection('live'))
+      on('ready', () => {
+        setConnection('live')
+        // Re-check on every connect/reconnect: an open tab must not stay "Connected" on a stale session.
+        void restoreSession().catch((error: unknown) => {
+          if (stopped) return
+          if (error instanceof RequestError && error.status === 401) signedOut.current()
+          else setConnection('disconnected')
+        })
+      })
       on('ping', () => {})
       on('activity', (e) => {
         const event = JSON.parse(e.data) as EventV1
