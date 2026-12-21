@@ -56,6 +56,9 @@ describe('F03 suggestion validation (T03)', () => {
     expect(validateSuggestion({ ...valid, affectedPaths: ['../other.ts'] }, facts())).toMatchObject({ ok: false })
     expect(validateSuggestion({ ...valid, affectedPaths: ['C:/Windows/system.ini'] }, facts())).toMatchObject({ ok: false })
     expect(validateSuggestion({ ...valid, affectedPaths: [] }, facts())).toMatchObject({ ok: false })
+    const pathless = facts()
+    pathless.incident.paths = []
+    expect(validateSuggestion({ ...valid, affectedPaths: [] }, pathless)).toMatchObject({ ok: true })
   })
   it('rejects control characters and malformed shapes', () => {
     expect(validateSuggestion({ ...valid, nextAction: 'do it\u001b[31m now' }, facts())).toMatchObject({ ok: false })
@@ -67,7 +70,7 @@ describe('F03 suggestion validation (T03)', () => {
     const moved = facts({ incident: { ...facts().incident, digest: 'b'.repeat(64) } })
     expect(inputDigest(facts())).not.toBe(inputDigest(moved))
     expect(suggestionDigest(valid)).toBe(suggestionDigest({ ...valid }))
-    expect(PROMPT_VERSION).toBe('v1')
+    expect(PROMPT_VERSION).toBe('v2')
   })
   it('extracts JSON from fenced model text and rejects prose', () => {
     expect(extractJson('```json\n{"a":1}\n```')).toEqual({ a: 1 })
