@@ -86,8 +86,8 @@ const raw = (event: string, extra: object = {}, session = 's1') => ({ session_id
 const DEFAULT_ERROR = 'Exit code 1\nAssertionError: expected 1200 to be +0\n at test/cart.test.ts:12:5'
 const COMMAND = 'pnpm vitest run test/cart.test.ts'
 
-const fail = (id: string, opts: { error?: string; session?: string } = {}) =>
-  hook('claude', raw('PostToolUseFailure', { tool_name: 'Bash', tool_use_id: id, tool_input: { command: COMMAND }, error: opts.error ?? DEFAULT_ERROR }, opts.session ?? 's1'))
+const fail = (id: string, opts: { error?: string; session?: string; command?: string } = {}) =>
+  hook('claude', raw('PostToolUseFailure', { tool_name: 'Bash', tool_use_id: id, tool_input: { command: opts.command ?? COMMAND }, error: opts.error ?? DEFAULT_ERROR }, opts.session ?? 's1'))
 const edit = (id: string, path = 'src/cart.ts', session = 's1') =>
   hook('claude', raw('PostToolUse', { tool_name: 'Edit', tool_use_id: id, tool_input: { file_path: join(repo, path) } }, session))
 const start = (session = 's1') => hook('claude', raw('SessionStart', { source: 'startup' }, session))
@@ -116,7 +116,7 @@ async function enableAutomatic(taskId: string) {
 }
 
 let attemptSeq = 0
-async function openIncident(taskId: string, opts: { error?: string; session?: string } = {}) {
+async function openIncident(taskId: string, opts: { error?: string; session?: string; command?: string } = {}) {
   await start(opts.session ?? 's1')
   // Fresh tool ids every time: a repeated delivery of the same id is deduplicated by design.
   const base = `f${++attemptSeq}`
@@ -156,6 +156,14 @@ describe('F03 suggestions in assisted mode', () => {
     expect(response.reason).toContain('Codenix recovery instruction')
     expect(response.reason).toContain('Total is zero')
     expect(await activeOf(task.id)).toMatchObject({ state: 'issued' })
+  })
+
+  it('offers the approved files when the failing command names none', async () => {
+    const { task } = await newTask()
+    const incident = await openIncident(task.id, { command: 'npm run check', error: 'Exit code 1\nAssertionError: expected 1200 to be 0' })
+    const suggested = await call<SuggestionRecord>('POST', `/v1/incidents/${incident.id}/actions`, { action: 'suggest' })
+    expect(suggested.status).toBe(201)
+    expect(suggested.body.payload.affectedPaths).toEqual(['src/cart.ts', 'test/cart.test.ts'])
   })
 })
 
