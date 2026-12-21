@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { RUNNER_IMAGE } from '@codenix/runner'
+import { dataDir } from '@codenix/storage/home'
 import { daemonInfo } from './client'
 import { connectionState, repoRoot } from './connect'
 
@@ -50,7 +51,14 @@ export async function doctor(repo: string): Promise<Check[]> {
   ]
   const info = daemonInfo()
   const alive = info && (await fetch(`http://127.0.0.1:${info.port}/v1/health`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false))
-  checks.push({ name: 'Daemon', state: alive ? 'ok' : 'off', detail: alive ? `port ${info.port}` : 'not running', neededFor: 'everything' })
+  checks.push({
+    name: 'Daemon',
+    state: alive ? 'ok' : 'off',
+    detail: alive
+      ? `port ${info.port}, started ${info.startedAt}, data ${dataDir()}`
+      : info ? `recorded port ${info.port} is not answering (data ${dataDir()})` : `not running (data ${dataDir()})`,
+    neededFor: 'everything',
+  })
   try {
     for (const c of connectionState(repoRoot(repo))) {
       checks.push({ name: `${c.label} hooks`, state: c.installed ? 'ok' : 'off', detail: c.installed ? 'installed here' : 'not installed here', neededFor: `observing ${c.label}` })

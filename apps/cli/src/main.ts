@@ -96,8 +96,16 @@ async function main(argv: string[]): Promise<void> {
       const port = Number(flags.port ?? DEFAULT_PORT)
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new CliError('--port must be a number from 0 to 65535.')
       const webRoot = asset(join(distDir, 'web'), join(distDir, '../../web/dist'))
-      const daemon = await startDaemon({ home: dataDir(), port, webRoot }).catch((error: NodeJS.ErrnoException) => {
-        throw error.code === 'EADDRINUSE' ? new CliError(`Port ${port} is in use. Choose another with --port.`, 3) : error
+      const daemon = await startDaemon({ home: dataDir(), port, webRoot }).catch(async (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EADDRINUSE') throw error
+        const codenix = await fetch(`http://127.0.0.1:${port}/v1/health`, { signal: AbortSignal.timeout(1000) })
+          .then((r) => r.json().then((body: { name?: string }) => body.name === 'codenix'), () => false)
+        throw new CliError(
+          codenix
+            ? `Another Codenix daemon is already running at http://127.0.0.1:${port} (possibly for a different data directory). Stop it, or start this one with --port <other>.`
+            : `Port ${port} is in use. Choose another with --port.`,
+          3,
+        )
       })
       console.log(`Codenix is running at ${daemon.url}\nRun "codenix open" in another terminal for a sign-in code. Press Ctrl+C to stop.`)
       const stop = () => void daemon.close().then(() => process.exit(0))
